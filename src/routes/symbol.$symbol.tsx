@@ -7,7 +7,7 @@ import {
   type Kline, type Premium, type OIHist, type LSRatio,
 } from "@/lib/binance";
 import { buildTradingSignal, type TradingSignal } from "@/lib/signal";
-import { buildPositionPlan, type PositionPlan } from "@/lib/position";
+import { buildEntryDecision, buildEntryDecisionFromRecord, buildPositionPlan, type EntryDecision, type PositionPlan } from "@/lib/position";
 import { autoRecordStrongSignal, calcSignalReturnPct, getSignals, makeSignalRecord, upsertSignal, type SignalRecord } from "@/lib/signalHistory";
 import { generateHistoricalSignals, summarizeHistoricalSignals, type BacktestSummary } from "@/lib/backtestSignal";
 
@@ -188,6 +188,7 @@ function SignalCard({ symbol, interval }: { symbol: string; interval: Interval }
 
           {signal.timeframes && <TimeframeConsensus timeframes={signal.timeframes} />}
           {signal.warnings?.length > 0 && <WarningBox warnings={signal.warnings} />}
+          {plan && signal && <EntryDecisionCard decision={buildEntryDecision({ signal, plan })} />}
           {plan && <PositionPlanCard plan={plan} />}
           <div className="mt-4 grid md:grid-cols-2 gap-3">
             <div className="rounded-md bg-background/40 border border-border p-3">
@@ -285,6 +286,17 @@ function ActiveSignalManager({ symbol }: { symbol: string }) {
         <SignalMetric label="狀態" value={hitSl ? "SL 風險" : hitTp3 ? "TP3 達成" : hitTp2 ? "TP2 達成" : hitTp1 ? "TP1 達成" : "持有中"} />
       </div>
 
+      <EntryDecisionCard decision={buildEntryDecisionFromRecord({
+        side: record.side,
+        entryPrice: record.entryPrice,
+        currentPrice: current,
+        signalStrength: record.signalStrength,
+        grade: record.grade,
+        riskScore: record.riskScore,
+        tp2: record.tp2,
+        sl: record.sl,
+      })} compact />
+
       <div className="grid md:grid-cols-2 gap-3 mt-3">
         <div className="rounded-md border border-border bg-card/40 p-3">
           <div className="text-xs font-medium text-foreground mb-2">現在該怎麼做</div>
@@ -339,6 +351,53 @@ function WarningBox({ warnings }: { warnings: string[] }) {
       <ul className="space-y-1 text-xs text-muted-foreground list-disc pl-4">
         {warnings.slice(0, 5).map((w) => <li key={w}>{w}</li>)}
       </ul>
+    </div>
+  );
+}
+
+function EntryDecisionCard({ decision, compact = false }: { decision: EntryDecision; compact?: boolean }) {
+  const tone = decision.level === "OPEN_NOW"
+    ? "border-bull/40 bg-bull/5 text-bull"
+    : decision.level === "WAIT_PULLBACK"
+      ? "border-primary/40 bg-primary/5 text-primary"
+      : "border-bear/35 bg-bear/5 text-bear";
+  return (
+    <div className={`mt-4 rounded-lg border p-3 ${tone}`}>
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
+        <div>
+          <div className="text-xs text-muted-foreground">Entry Quality · 開單決策</div>
+          <h3 className="text-base font-semibold mt-1 text-foreground">{decision.title}</h3>
+          <p className="text-xs text-muted-foreground mt-1">{decision.action}</p>
+        </div>
+        <div className="text-right text-xs">
+          <div className="text-muted-foreground">方向</div>
+          <div className="text-foreground font-semibold">{decision.directionText}</div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+        <SignalMetric label="Entry Quality" value={`${decision.entryQuality}%`} />
+        <SignalMetric label="Risk Reward" value={decision.riskRewardRatio > 0 ? `${decision.riskRewardRatio.toFixed(1)}R` : "—"} />
+        <SignalMetric label="是否追價" value={decision.missedMovePct > 0 ? `${decision.missedMovePct.toFixed(2)}%` : "未偏離"} />
+        <SignalMetric label="建議倉位" value={decision.positionSize} />
+      </div>
+
+      {!compact && (
+        <div className="grid md:grid-cols-2 gap-3 mt-3">
+          <div className="rounded-md border border-border bg-card/40 p-3">
+            <div className="text-xs font-medium text-foreground mb-2">為什麼可以/不可以開</div>
+            <ul className="space-y-1 text-xs text-muted-foreground list-disc pl-4">
+              {decision.reasons.length === 0 ? <li>目前缺少足夠優勢，不建議硬做。</li> : decision.reasons.map((x) => <li key={x}>{x}</li>)}
+            </ul>
+          </div>
+          <div className="rounded-md border border-border bg-card/40 p-3">
+            <div className="text-xs font-medium text-foreground mb-2">不要開 / 等待原因</div>
+            <ul className="space-y-1 text-xs text-muted-foreground list-disc pl-4">
+              {decision.warnings.length === 0 ? <li>若進場，仍須嚴格照 SL / TP；不要攤平。</li> : decision.warnings.map((x) => <li key={x}>{x}</li>)}
+            </ul>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -20,6 +20,21 @@ export interface PositionPlan {
   positionNote: string;
 }
 
+export type EntryDecisionLevel = "OPEN_NOW" | "WAIT_PULLBACK" | "NO_TRADE";
+
+export interface EntryDecision {
+  level: EntryDecisionLevel;
+  title: string;
+  directionText: string;
+  action: string;
+  entryQuality: number;
+  riskRewardRatio: number;
+  positionSize: string;
+  reasons: string[];
+  warnings: string[];
+  missedMovePct: number;
+}
+
 function clamp(n: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, n));
 }
@@ -58,6 +73,190 @@ function chooseHoldTime(signal: TradingSignal, atrPct: number): string {
   return "先觀望，訊號未達短線強單標準";
 }
 
+function calcRiskReward(plan: PositionPlan): number {
+  if (plan.direction === "WAIT" || !plan.entry || !plan.stopLoss || !plan.takeProfit2) return 0;
+  const risk = Math.abs(plan.entry - plan.stopLoss);
+  const reward = Math.abs(plan.takeProfit2 - plan.entry);
+  if (!risk || !Number.isFinite(risk) || !Number.isFinite(reward)) return 0;
+  return reward / risk;
+}
+
+function missedMove(direction: TradeDirection, entry: number, currentPrice: number): number {
+  if (!entry || !currentPrice || direction === "WAIT") return 0;
+  if (direction === "LONG") return Math.max(0, ((currentPrice - entry) / entry) * 100);
+  if (direction === "SHORT") return Math.max(0, ((entry - currentPrice) / entry) * 100);
+  return 0;
+}
+
+export function buildEntryDecision(args: {
+  signal: TradingSignal;
+  plan: PositionPlan;
+  currentPrice?: number;
+}): EntryDecision {
+  const { signal, plan } = args;
+  const currentPrice = args.currentPrice ?? plan.entry;
+  const strength = signal.scores?.signalStrength ?? signal.confidence ?? 0;
+  const risk = signal.scores?.riskScore ?? 100;
+  const rr = calcRiskReward(plan);
+  const volumeRatio = signal.metrics.volumeRatio ?? 1;
+  const multiAgree = signal.metrics.multiAgree ?? 0;
+  const rsi = signal.metrics.rsi;
+  const oiPhase = signal.metrics.oiPhase;
+  const missedPct = missedMove(plan.direction, plan.entry, currentPrice);
+  const reasons: string[] = [];
+  const warnings: string[] = [];
+
+  if (plan.direction === "WAIT" || signal.side === "NEUTRAL") {
+    return {
+      level: "NO_TRADE",
+      title: "🔴 不開單",
+      directionText: "觀望",
+      action: "目前沒有有效交易計畫，先不要為了怕錯過而進場。",
+      entryQuality: 0,
+      riskRewardRatio: rr,
+      positionSize: "0%",
+      reasons: ["訊號尚未形成明確方向"],
+      warnings: ["等待 A / A+ 級訊號與明確 SL/TP 後再考慮"],
+      missedMovePct: missedPct,
+    };
+  }
+
+  let quality = 50;
+  quality += strength >= 90 ? 18 : strength >= 82 ? 12 : strength >= 74 ? 4 : -18;
+  quality += signal.grade === "A+" ? 14 : signal.grade === "A" ? 8 : signal.grade === "B" ? -8 : -18;
+  quality += risk <= 50 ? 14 : risk <= 65 ? 6 : risk <= 78 ? -6 : -18;
+  quality += volumeRatio >= 2 ? 14 : volumeRatio >= 1.2 ? 8 : volumeRatio < 0.8 ? -18 : 0;
+  quality += multiAgree >= 0.75 ? 12 : multiAgree >= 0.5 ? 4 : -14;
+  quality += rr >= 3 ? 16 : rr >= 2.5 ? 10 : rr >= 1.8 ? 2 : -18;
+
+  if (plan.direction === "LONG") {
+    if (oiPhase === "新多增倉" || oiPhase === "空單回補") quality += 8;
+    if (oiPhase === "新空增倉" || oiPhase === "多單止損/去槓桿") quality -= 12;
+    if (rsi != null && rsi > 74) {
+      quality -= 16;
+      warnings.push("RSI 過熱，做多容易追在短線高點");
+    }
+  }
+
+  if (plan.direction === "SHORT") {
+    if (oiPhase === "新空增倉" || oiPhase === "多單止損/去槓桿") quality += 8;
+    if (oiPhase === "新多增倉" || oiPhase === "空單回補") quality -= 12;
+    if (rsi != null && rsi < 28) {
+      quality -= 16;
+      warnings.push("RSI 過低，追空容易遇到急反彈");
+    }
+  }
+
+  const allowedMiss = Math.max(1.2, Math.min(4.0, plan.atrPct * 0.8));
+  if (missedPct > allowedMiss * 1.6) {
+    quality -= 28;
+    warnings.push(`已離原訊號點 ${missedPct.toFixed(2)}%，大幅超過追價上限`);
+  } else if (missedPct > allowedMiss) {
+    quality -= 16;
+    warnings.push(`已離原訊號點 ${missedPct.toFixed(2)}%，建議等回踩/反彈再進`);
+  }
+
+  if (strength >= 90) reasons.push("Signal Strength 達高強度區");
+  if (signal.grade === "A+" || signal.grade === "A") reasons.push(`${signal.grade} 級訊號，優先級高於 B/C`);
+  if (rr >= 2.5) reasons.push(`風報比約 ${rr.toFixed(1)}R，達可交易門檻`);
+  if (volumeRatio >= 1.2) reasons.push(`量能 ${volumeRatio.toFixed(2)}x，有成交量支撐`);
+  if (multiAgree >= 0.5) reasons.push(`多週期共振約 ${Math.round(multiAgree * 100)}%`);
+  if (oiPhase && oiPhase !== "OI中性") reasons.push(`OI 四象限：${oiPhase}`);
+
+  if (volumeRatio < 0.8) warnings.push("量能偏低，容易是假突破/假跌破");
+  if (rr < 1.8) warnings.push("風報比不足，賺賠不划算");
+  if (risk > 78) warnings.push("Risk Score 過高，不適合硬追");
+  if (multiAgree < 0.5) warnings.push("多週期方向不一致，容易被洗");
+
+  quality = Math.round(clamp(quality, 0, 100));
+
+  const directionText = plan.direction === "LONG" ? "做多 BUY" : "做空 SELL";
+  let level: EntryDecisionLevel = "NO_TRADE";
+  let title = "🔴 不開單";
+  let action = "訊號品質或風報比不足，先觀望，不要硬做。";
+  let positionSize = "0%";
+
+  if (strength >= 90 && quality >= 80 && rr >= 2.5 && risk <= 65) {
+    level = "OPEN_NOW";
+    title = "🟢 可開單";
+    action = "可小倉～正常倉分批進場；進場後嚴格照 SL / TP 執行。";
+    positionSize = risk <= 50 && quality >= 88 ? "正常倉 3%～5%" : "小倉 1%～3%";
+  } else if (strength >= 80 && rr >= 1.8 && quality >= 55) {
+    level = "WAIT_PULLBACK";
+    title = "🟡 等回踩/反彈";
+    action = plan.direction === "LONG" ? "方向偏多，但不要追高；等回踩不破或再次突破再進。" : "方向偏空，但不要追空；等反彈壓力不過或再次跌破再進。";
+    positionSize = "等待，不急著開";
+  }
+
+  return {
+    level,
+    title,
+    directionText,
+    action,
+    entryQuality: quality,
+    riskRewardRatio: Number(rr.toFixed(2)),
+    positionSize,
+    reasons: reasons.slice(0, 6),
+    warnings: warnings.slice(0, 6),
+    missedMovePct: Number(missedPct.toFixed(2)),
+  };
+}
+
+export function buildEntryDecisionFromRecord(args: {
+  side: "BUY" | "SELL";
+  entryPrice: number;
+  currentPrice: number;
+  signalStrength: number;
+  grade: string;
+  riskScore: number;
+  tp2?: number;
+  sl?: number;
+}): EntryDecision {
+  const { side, entryPrice, currentPrice } = args;
+  const direction: TradeDirection = side === "BUY" ? "LONG" : "SHORT";
+  const rr = args.tp2 && args.sl ? Math.abs(args.tp2 - entryPrice) / Math.abs(entryPrice - args.sl || 1) : 0;
+  const moved = missedMove(direction, entryPrice, currentPrice);
+  let quality = 50;
+  quality += args.signalStrength >= 90 ? 18 : args.signalStrength >= 82 ? 10 : args.signalStrength >= 74 ? 2 : -18;
+  quality += args.grade === "A+" ? 14 : args.grade === "A" ? 8 : args.grade === "B" ? -8 : -18;
+  quality += args.riskScore <= 50 ? 12 : args.riskScore <= 65 ? 5 : args.riskScore <= 78 ? -8 : -20;
+  quality += rr >= 2.5 ? 14 : rr >= 1.8 ? 4 : -16;
+  if (moved > 4) quality -= 32;
+  else if (moved > 2) quality -= 18;
+  quality = Math.round(clamp(quality, 0, 100));
+  const warnings: string[] = [];
+  if (moved > 2) warnings.push(`已離訊號點 ${moved.toFixed(2)}%，不建議追價`);
+  if (rr < 1.8) warnings.push("風報比不足，等待下一次更好的入場點");
+  if (args.riskScore > 78) warnings.push("Risk Score 偏高，降低倉位或不做");
+  let level: EntryDecisionLevel = "NO_TRADE";
+  let title = "🔴 不開單";
+  let action = "目前不適合追價，等待下一次訊號。";
+  let positionSize = "0%";
+  if (args.signalStrength >= 90 && quality >= 80 && rr >= 2.5 && args.riskScore <= 65) {
+    level = "OPEN_NOW";
+    title = "🟢 可開單";
+    action = "訊號與進場品質都達標，可小倉～正常倉分批進場。";
+    positionSize = quality >= 88 ? "正常倉 3%～5%" : "小倉 1%～3%";
+  } else if (args.signalStrength >= 80 && quality >= 55 && rr >= 1.8) {
+    level = "WAIT_PULLBACK";
+    title = "🟡 等回踩/反彈";
+    action = side === "BUY" ? "方向偏多，但等待回踩不破再進。" : "方向偏空，但等待反彈壓力不過再進。";
+    positionSize = "等待，不急著開";
+  }
+  return {
+    level,
+    title,
+    directionText: side === "BUY" ? "做多 BUY" : "做空 SELL",
+    action,
+    entryQuality: quality,
+    riskRewardRatio: Number(rr.toFixed(2)),
+    positionSize,
+    reasons: [`Signal Strength ${Math.round(args.signalStrength)}%`, `Grade ${args.grade}`, `風報比約 ${rr.toFixed(1)}R`],
+    warnings,
+    missedMovePct: Number(moved.toFixed(2)),
+  };
+}
+
 export function buildPositionPlan(args: {
   symbol: string;
   klines: Kline[];
@@ -71,7 +270,14 @@ export function buildPositionPlan(args: {
   const riskScore = signal.scores?.riskScore ?? 50;
   const longScore = signal.scores?.longScore ?? 50;
   const shortScore = signal.scores?.shortScore ?? 50;
-  const direction: TradeDirection = signal.side === "LONG" && longScore >= 68 ? "LONG" : signal.side === "SHORT" && shortScore >= 68 ? "SHORT" : "WAIT";
+  const signalStrength = signal.scores?.signalStrength ?? signal.confidence ?? 0;
+  const isActionableGrade = signal.grade === "A+" || signal.grade === "A";
+  const direction: TradeDirection =
+    signal.side === "LONG" && longScore >= 75 && signalStrength >= 80 && isActionableGrade
+      ? "LONG"
+      : signal.side === "SHORT" && shortScore >= 75 && signalStrength >= 80 && isActionableGrade
+        ? "SHORT"
+        : "WAIT";
 
   const baseStopPct = clamp(atrPct * 1.1 + riskScore * 0.015, 1.2, 6.5);
   const tp1Pct = clamp(baseStopPct * 1.15, 1.8, 8);
@@ -133,7 +339,7 @@ export function buildPositionPlan(args: {
     takeProfit1: 0,
     takeProfit2: 0,
     takeProfit3: 0,
-    invalidation: "目前多空分數不足，不建議硬做；等 Long 或 Short Score 超過 68 再看。",
+    invalidation: "目前多空分數、訊號強度或等級不足，不建議硬做；等 A / A+ 且 Signal Strength > 80 再看。",
     holdTime: "觀望，等待更強訊號",
     planTitle: "暫不進場",
     action: "訊號沒有明顯優勢，容易來回洗。先放進觀察清單，不要急著開單。",
