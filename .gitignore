@@ -30,3 +30,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Avoid Cloudflare detecting Bun when using npm build
+bun.lock
+bun.lockb

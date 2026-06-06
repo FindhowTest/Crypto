@@ -183,6 +183,145 @@ export function simpleTickerSignal(priceChangePercent: string, funding?: string,
   };
 }
 
+
+export function fullMarketTickerSignal(args: {
+  priceChangePercent: string;
+  funding?: string;
+  quoteVolume?: string;
+  lastPrice?: string;
+  highPrice?: string;
+  lowPrice?: string;
+}): TradingSignal {
+  const change = parseFloat(args.priceChangePercent);
+  const fundingPct = args.funding ? parseFloat(args.funding) * 100 : 0;
+  const quoteVol = args.quoteVolume ? parseFloat(args.quoteVolume) : 0;
+  const last = args.lastPrice ? parseFloat(args.lastPrice) : NaN;
+  const high = args.highPrice ? parseFloat(args.highPrice) : NaN;
+  const low = args.lowPrice ? parseFloat(args.lowPrice) : NaN;
+  const range = Number.isFinite(high) && Number.isFinite(low) && high > low ? high - low : NaN;
+  const rangePos = Number.isFinite(range) && Number.isFinite(last) ? clamp(((last - low) / range) * 100, 0, 100) : 50;
+  const liquidityScore = quoteVol >= 800_000_000 ? 92 : quoteVol >= 250_000_000 ? 78 : quoteVol >= 80_000_000 ? 62 : quoteVol >= 20_000_000 ? 45 : quoteVol >= 5_000_000 ? 32 : 16;
+
+  let raw = 0;
+  let riskScore = 20;
+  const reasons: string[] = [];
+  const warnings: string[] = [];
+
+  if (change >= 8) { raw += 38; riskScore += 14; reasons.push("24h 漲幅很強，市場正在給多方動能。"); }
+  else if (change >= 4) { raw += 28; riskScore += 8; reasons.push("24h 漲幅偏強，短線偏多。"); }
+  else if (change >= 1.5) { raw += 14; reasons.push("24h 小幅走強，需搭配成交額與位置確認。"); }
+  else if (change <= -8) { raw -= 38; riskScore += 14; reasons.push("24h 跌幅很深，短線偏空，但低位追空需小心反彈。"); }
+  else if (change <= -4) { raw -= 28; riskScore += 8; reasons.push("24h 跌幅偏大，短線偏空。"); }
+  else if (change <= -1.5) { raw -= 14; reasons.push("24h 小幅走弱，需搭配成交額與位置確認。"); }
+  else reasons.push("24h 漲跌幅不大，方向暫不明顯。");
+
+  if (rangePos >= 82 && change > 0) { raw += 18; reasons.push(`價格位於 24h 區間上緣 ${rangePos.toFixed(0)}%，有突破/續強條件。`); }
+  else if (rangePos <= 18 && change < 0) { raw -= 18; reasons.push(`價格位於 24h 區間下緣 ${rangePos.toFixed(0)}%，空方結構較強。`); }
+  else if (rangePos >= 88 && change > 10) { riskScore += 12; warnings.push("價格已接近 24h 高位且漲幅偏大，追高風險增加。"); }
+
+  if (liquidityScore < 30) { riskScore += 22; warnings.push("成交額過低，容易被插針或假訊號影響。"); }
+  else if (liquidityScore < 45) { riskScore += 12; warnings.push("成交額偏低，若是妖幣請用小倉並嚴設停損。"); }
+  else reasons.push("成交額達到可監控門檻，訊號可靠度提高。");
+
+  if (fundingPct > 0.09) { raw -= 18; riskScore += 28; warnings.push(`Funding ${fundingPct.toFixed(4)}% 過熱，多方擁擠，可能誘多。`); }
+  else if (fundingPct > 0.045) { raw -= 8; riskScore += 14; warnings.push(`Funding ${fundingPct.toFixed(4)}% 偏高，追多降級。`); }
+  else if (fundingPct < -0.06) { raw += 14; riskScore += 12; warnings.push(`Funding ${fundingPct.toFixed(4)}% 偏負，空方擁擠，可能軋空。`); }
+  else reasons.push("Funding 未明顯過熱，暫不構成主要反向風險。");
+
+  const longScore = Math.round(clamp(50 + raw, 0, 100));
+  const shortScore = Math.round(clamp(50 - raw, 0, 100));
+  let signalStrength = Math.round(clamp(Math.abs(raw) * 0.95 + liquidityScore * 0.32 - riskScore * 0.24, 0, 100));
+  if (liquidityScore < 30) signalStrength = Math.min(signalStrength, 46);
+  const side: SignalSide = signalStrength >= 62 && raw >= 24 ? "LONG" : signalStrength >= 62 && raw <= -24 ? "SHORT" : "NEUTRAL";
+  const grade: SignalGrade = side === "NEUTRAL" ? "WAIT" : signalStrength >= 82 && riskScore <= 66 ? "A" : signalStrength >= 70 ? "B" : "C";
+  const title = side === "LONG" ? `${grade}級強買觀察` : side === "SHORT" ? `${grade}級強賣觀察` : "觀望";
+  const pumpScore = Math.round(clamp(
+    (change > 0 ? Math.min(change, 35) * 1.9 : 0) +
+    (rangePos >= 75 ? (rangePos - 70) * 0.9 : 0) +
+    (liquidityScore >= 28 && liquidityScore <= 70 ? 26 : liquidityScore > 70 ? 12 : 0) -
+    (fundingPct > 0.055 ? fundingPct * 150 : 0) -
+    (riskScore > 78 ? 15 : 0),
+    0,
+    100,
+  ));
+
+  return {
+    side,
+    grade,
+    score: Math.round(raw),
+    confidence: Math.round(clamp(signalStrength, 12, 95)),
+    title,
+    summary: side === "LONG" ? "全市場快速掃描給出偏多強訊號，進場前仍建議進明細頁確認多週期/OI/量能。" : side === "SHORT" ? "全市場快速掃描給出偏空強訊號，避免在低量或超賣處追空。" : "快速掃描條件不足，先觀望。",
+    reasons,
+    warnings,
+    risk: "這是全市場快速訊號，重點是找出候選標的；真正開單前仍需看明細頁 TP/SL、多週期與 OI 四象限。",
+    scores: { longScore, shortScore, riskScore: Math.round(clamp(riskScore, 0, 100)), signalStrength, pumpScore, trendScore: longScore, volumeScore: liquidityScore, oiScore: 0 },
+    metrics: { priceChangePct: change, fundingPct, signalStrength, pumpScore },
+  };
+}
+
+export function pumpRadarSignal(args: {
+  priceChangePercent: string;
+  funding?: string;
+  quoteVolume?: string;
+  lastPrice?: string;
+  highPrice?: string;
+  lowPrice?: string;
+}): TradingSignal {
+  const change = parseFloat(args.priceChangePercent);
+  const fundingPct = args.funding ? parseFloat(args.funding) * 100 : 0;
+  const quoteVol = args.quoteVolume ? parseFloat(args.quoteVolume) : 0;
+  const last = args.lastPrice ? parseFloat(args.lastPrice) : NaN;
+  const high = args.highPrice ? parseFloat(args.highPrice) : NaN;
+  const low = args.lowPrice ? parseFloat(args.lowPrice) : NaN;
+  const range = Number.isFinite(high) && Number.isFinite(low) && high > low ? high - low : NaN;
+  const rangePos = Number.isFinite(range) && Number.isFinite(last) ? clamp(((last - low) / range) * 100, 0, 100) : 50;
+
+  const isSmallCapFutures = quoteVol >= 1_000_000 && quoteVol <= 300_000_000;
+  const volumeBucketScore = quoteVol >= 80_000_000 ? 72 : quoteVol >= 20_000_000 ? 88 : quoteVol >= 5_000_000 ? 76 : quoteVol >= 1_000_000 ? 58 : 18;
+  const trendScore = change > 0 ? clamp(change * 3.2, 0, 70) : change > -2 ? 8 : 0;
+  const breakoutScore = rangePos >= 90 ? 34 : rangePos >= 82 ? 26 : rangePos >= 72 ? 14 : 0;
+  const fundingPenalty = fundingPct > 0.08 ? 28 : fundingPct > 0.045 ? 14 : fundingPct < -0.04 ? -6 : 0;
+  const rugRisk = quoteVol < 1_000_000 ? 28 : quoteVol < 5_000_000 ? 18 : change > 35 ? 26 : 0;
+  const pumpScore = Math.round(clamp(volumeBucketScore * 0.42 + trendScore + breakoutScore - fundingPenalty - rugRisk, 0, 100));
+  const riskScore = Math.round(clamp(30 + rugRisk + (change > 25 ? 16 : 0) + (fundingPct > 0.08 ? 22 : 0) - (isSmallCapFutures ? 6 : 0), 5, 100));
+  const side: SignalSide = pumpScore >= 68 && riskScore <= 82 ? "LONG" : "NEUTRAL";
+  const grade: SignalGrade = side === "NEUTRAL" ? "WAIT" : pumpScore >= 84 && riskScore <= 70 ? "A" : pumpScore >= 74 ? "B" : "C";
+  const reasons = [
+    `Pump Score ${pumpScore}：以全市場 USDT 永續的漲幅、24h 區間位置、成交額與 Funding 綜合評分。`,
+    `24h 區間位置 ${rangePos.toFixed(0)}%，越接近高位越像突破啟動。`,
+    `24h 成交額 ${quoteVol.toLocaleString(undefined, { maximumFractionDigits: 0 })} USDT。`,
+  ];
+  const warnings: string[] = [];
+  if (!isSmallCapFutures) warnings.push("成交額已偏大，可能已進入熱門階段，不一定是最早期妖幣。 ");
+  if (quoteVol < 1_000_000) warnings.push("成交額太低，容易有流動性與插針風險。 ");
+  if (fundingPct > 0.08) warnings.push("Funding 過熱，可能已經太擁擠。 ");
+  if (change > 35) warnings.push("24h 漲幅過大，可能已經進入追高區。 ");
+
+  return {
+    side,
+    grade,
+    score: pumpScore,
+    confidence: Math.round(clamp(pumpScore - Math.max(0, riskScore - 70) * 0.35, 10, 95)),
+    title: side === "LONG" ? `${grade}級妖幣起飛觀察` : "Pump 觀望",
+    summary: side === "LONG" ? "具備垃圾幣/小幣短線啟動條件，但不是保證起飛；請搭配明細頁與停損。" : "起飛條件不足或風險過高。",
+    reasons,
+    warnings,
+    risk: "Pump Radar 是早期異常偵測，勝率需靠 Strategy Lab 長期驗證；小幣請嚴格控倉。",
+    scores: {
+      longScore: Math.round(clamp(45 + pumpScore * 0.55, 0, 100)),
+      shortScore: Math.round(clamp(50 - pumpScore * 0.25, 0, 100)),
+      riskScore,
+      signalStrength: pumpScore,
+      pumpScore,
+      trendScore: Math.round(clamp(trendScore + breakoutScore, 0, 100)),
+      volumeScore: volumeBucketScore,
+      oiScore: 0,
+    },
+    metrics: { priceChangePct: change, fundingPct, signalStrength: pumpScore, pumpScore },
+  };
+}
+
 export function buildTradingSignal(args: {
   klines: Kline[];
   premium?: Premium | null;

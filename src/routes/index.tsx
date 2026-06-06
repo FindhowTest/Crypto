@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { getAll24h, getAllPremium, fmtNum, fmtPrice, type Ticker24h, type Premium } from "@/lib/binance";
-import { simpleTickerSignal } from "@/lib/signal";
+import { fullMarketTickerSignal, pumpRadarSignal } from "@/lib/signal";
 import { autoRecordLiveTickerSignal, getSignals, type SignalRecord } from "@/lib/signalHistory";
 import { TIMEZONE_OPTIONS, formatSignalDateTime, formatSignalTimeOnly, getSelectedTimezone, setSelectedTimezone } from "@/lib/timezone";
 
@@ -117,9 +117,10 @@ function Index() {
         <div className="text-xs text-muted-foreground mb-2">
           USDT-M 永續合約 · {filtered.length} 個 · 每 5 秒掃描 · 訊號時區：{timezone}
         </div>
+        <PumpRadar rows={rows} timezone={timezone} />
         <LiveSignalBoard rows={rows} timezone={timezone} />
-        <BigMoneyRadar rows={rows} />
         <StrongSignalBoard rows={rows} />
+        <BigMoneyRadar rows={rows} />
         <div className="rounded-lg border border-border overflow-hidden bg-card mt-4">
           <div className="grid grid-cols-[1.25fr_0.9fr_0.9fr_1fr_0.9fr_0.9fr] gap-2 px-3 py-2 text-xs text-muted-foreground border-b border-border bg-muted/30">
             <SortBtn k="symbol" className="text-left">合約</SortBtn>
@@ -136,7 +137,7 @@ function Index() {
               {filtered.map((r) => {
                 const chg = parseFloat(r.priceChangePercent);
                 const fr = r.funding ? parseFloat(r.funding) * 100 : null;
-                const sig = simpleTickerSignal(r.priceChangePercent, r.funding, r.quoteVolume);
+                const sig = fullMarketTickerSignal({ priceChangePercent: r.priceChangePercent, funding: r.funding, quoteVolume: r.quoteVolume, lastPrice: r.lastPrice, highPrice: r.highPrice, lowPrice: r.lowPrice });
                 const sigCls = sig.side === "LONG" ? "text-bull" : sig.side === "SHORT" ? "text-bear" : "text-muted-foreground";
                 return (
                   <Link
@@ -168,6 +169,90 @@ function Index() {
 
 
 
+function PumpRadar({ rows, timezone }: { rows: Row[]; timezone: string }) {
+  const items = useMemo(() => {
+    return rows
+      .map((r) => {
+        const sig = pumpRadarSignal({ priceChangePercent: r.priceChangePercent, funding: r.funding, quoteVolume: r.quoteVolume, lastPrice: r.lastPrice, highPrice: r.highPrice, lowPrice: r.lowPrice });
+        const pumpScore = sig.scores?.pumpScore ?? sig.confidence ?? 0;
+        const risk = sig.scores?.riskScore ?? 50;
+        const price = parseFloat(r.lastPrice);
+        const change = parseFloat(r.priceChangePercent);
+        const quoteVol = parseFloat(r.quoteVolume);
+        return { r, sig, pumpScore, risk, price, change, quoteVol };
+      })
+      .filter((x) => x.pumpScore >= 55)
+      .sort((a, b) => b.pumpScore - a.pumpScore || a.risk - b.risk || b.change - a.change)
+      .slice(0, 12);
+  }, [rows]);
+
+  useEffect(() => {
+    for (const item of items.slice(0, 6)) {
+      if (item.pumpScore < 68 || item.risk > 82 || item.sig.side !== "LONG") continue;
+      autoRecordLiveTickerSignal({
+        symbol: item.r.symbol,
+        interval: "PUMP-LIVE",
+        price: item.price,
+        signal: item.sig,
+        time: Date.now(),
+      });
+    }
+  }, [items.map((x) => `${x.r.symbol}:${Math.round(x.pumpScore)}:${Math.round(x.price)}`).join("|")]);
+
+  return (
+    <section className="rounded-lg border border-amber-500/35 bg-amber-500/5 p-3 mb-4">
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
+        <div>
+          <h2 className="text-sm font-medium">🚀 Pump Radar｜全市場垃圾幣起飛預測</h2>
+          <p className="text-xs text-muted-foreground mt-1">
+            全掃 Binance USDT 永續，依 24h 漲幅、區間突破位置、成交額階段、Funding 擁擠度計算 Pump Score；適合找尚未進熱門榜的小幣異常。
+          </p>
+        </div>
+        <div className="text-right text-xs text-muted-foreground">
+          <div>掃描：{rows.length} 個 USDT 永續</div>
+          <div>訊號時區：{timezone}</div>
+        </div>
+      </div>
+      {items.length === 0 ? (
+        <div className="rounded-md border border-border bg-background/40 px-3 py-3 text-xs text-muted-foreground text-center">
+          目前沒有 Pump Score 達標的小幣。沒有訊號時不要硬追。
+        </div>
+      ) : (
+        <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-2 text-xs">
+          {items.map((x) => {
+            const qualified = x.pumpScore >= 68 && x.risk <= 82;
+            const tone = qualified ? "text-bull" : "text-muted-foreground";
+            const tp1 = x.price * (x.pumpScore >= 84 ? 1.055 : 1.035);
+            const sl = x.price * (x.risk >= 70 ? 0.982 : 0.972);
+            return (
+              <Link key={x.r.symbol} to="/symbol/$symbol" params={{ symbol: x.r.symbol }} className="rounded-md border border-border bg-background/60 p-3 hover:bg-accent/30 transition-colors">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-foreground">{x.r.symbol}</div>
+                    <div className={`mt-1 font-semibold ${tone}`}>{qualified ? `${x.sig.grade}級起飛觀察` : "起飛候選"}</div>
+                    <div className="mt-1 text-muted-foreground">24h {x.change >= 0 ? "+" : ""}{x.change.toFixed(2)}% · 成交額 ${fmtNum(x.quoteVol)}</div>
+                  </div>
+                  <div className="text-right tabular-nums">
+                    <div className={`text-lg font-semibold ${tone}`}>{Math.round(x.pumpScore)}</div>
+                    <div className="text-muted-foreground">Risk {Math.round(x.risk)}</div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2 mt-3 text-muted-foreground">
+                  <div>Entry <span className="text-foreground tabular-nums">{fmtPrice(x.price)}</span></div>
+                  <div>TP1 <span className="text-foreground tabular-nums">{fmtPrice(tp1)}</span></div>
+                  <div>SL <span className="text-foreground tabular-nums">{fmtPrice(sl)}</span></div>
+                </div>
+                <div className="mt-2 text-muted-foreground">Funding {x.r.funding ? (parseFloat(x.r.funding) * 100).toFixed(4) + "%" : "—"} · 觸發後會進 Strategy Lab 驗證</div>
+              </Link>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+
 function LiveSignalBoard({ rows, timezone }: { rows: Row[]; timezone: string }) {
   const [now, setNow] = useState(() => Date.now());
   const [recentRecords, setRecentRecords] = useState<SignalRecord[]>([]);
@@ -195,7 +280,7 @@ function LiveSignalBoard({ rows, timezone }: { rows: Row[]; timezone: string }) 
   const quickItems = useMemo(() => {
     return rows
       .map((r) => {
-        const sig = simpleTickerSignal(r.priceChangePercent, r.funding, r.quoteVolume);
+        const sig = fullMarketTickerSignal({ priceChangePercent: r.priceChangePercent, funding: r.funding, quoteVolume: r.quoteVolume, lastPrice: r.lastPrice, highPrice: r.highPrice, lowPrice: r.lowPrice });
         const strength = sig.scores?.signalStrength ?? sig.confidence ?? 0;
         const risk = sig.scores?.riskScore ?? 50;
         const price = parseFloat(r.lastPrice);
@@ -261,7 +346,7 @@ function LiveSignalBoard({ rows, timezone }: { rows: Row[]; timezone: string }) 
         <div>
           <h2 className="text-sm font-medium">⚡ LIVE 即時訊號榜</h2>
           <p className="text-xs text-muted-foreground mt-1">
-            來源合併：主表每 5 秒快速掃描 + 明細頁多因子 LIVE 已自動記錄訊號；符合 Signal Strength ≥ 68、Risk ≤ 82 才顯示，之後會進 Strategy Lab 驗證。
+            來源合併：全 USDT 永續每 5 秒快速掃描 + 明細頁多因子 LIVE 已自動記錄訊號；符合 Signal Strength ≥ 68、Risk ≤ 82 才顯示，之後會進 Strategy Lab 驗證。
           </p>
         </div>
         <div className="text-right text-xs text-muted-foreground">
@@ -314,7 +399,7 @@ function StrongSignalBoard({ rows }: { rows: Row[] }) {
   const items = useMemo(() => {
     return rows
       .map((r) => {
-        const sig = simpleTickerSignal(r.priceChangePercent, r.funding, r.quoteVolume);
+        const sig = fullMarketTickerSignal({ priceChangePercent: r.priceChangePercent, funding: r.funding, quoteVolume: r.quoteVolume, lastPrice: r.lastPrice, highPrice: r.highPrice, lowPrice: r.lowPrice });
         const strength = sig.scores?.signalStrength ?? Math.max(sig.scores?.longScore ?? 0, sig.scores?.shortScore ?? 0);
         const risk = sig.scores?.riskScore ?? 50;
         const price = parseFloat(r.lastPrice);
@@ -339,7 +424,7 @@ function StrongSignalBoard({ rows }: { rows: Row[] }) {
       <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
         <div>
           <h2 className="text-sm font-medium">🔥 短線強訊號榜</h2>
-          <p className="text-xs text-muted-foreground mt-1">v5 先用 24h 動能、Funding、成交額做第一層過濾；真正下單前請進明細頁確認多週期、OI四象限、量能與 TP/SL。</p>
+          <p className="text-xs text-muted-foreground mt-1">v9 以全市場 USDT 永續快速掃描強買/強賣；真正下單前請進明細頁確認多週期、OI四象限、量能與 TP/SL。</p>
         </div>
         <div className="text-xs text-muted-foreground">只列 Signal Strength 較高的標的</div>
       </div>
@@ -431,7 +516,7 @@ function BigMoneyRadar({ rows }: { rows: Row[] }) {
       <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
         <div>
           <h2 className="text-sm font-medium">大額買賣單雷達</h2>
-          <p className="text-xs text-muted-foreground mt-1">監控成交額前 18 個合約的 aggTrade。BTC/ETH 單筆約 $250K 以上、其他幣約 $60K 以上會列入。</p>
+          <p className="text-xs text-muted-foreground mt-1">熱門大單監控：僅監控成交額前 18 個合約的 aggTrade；妖幣起飛請看上方全市場 Pump Radar。</p>
         </div>
         <div className="text-right text-xs">
           <div className={`font-medium ${tone}`}>{label}</div>
