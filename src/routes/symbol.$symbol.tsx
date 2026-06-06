@@ -548,7 +548,7 @@ function KlineChart({ symbol, interval }: { symbol: string; interval: Interval }
 
     let alive = true;
     let ws: WebSocket | null = null;
-    let markerTimer: ReturnType<typeof window.setInterval> | undefined;
+    let markerTimer: number | undefined;
     (async () => {
       const ks: Kline[] = await getKlines(symbol, interval, 500);
       if (!alive) return;

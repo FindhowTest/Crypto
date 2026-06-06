@@ -132,28 +132,18 @@ function analyzeTimeframe(interval: string, klines: Kline[]): TimeframeSignal {
     if (priceChangePct > 1.0) score += 18;
     else if (priceChangePct < -1.0) score -= 18;
   }
-  if (breakout50) {
-    raw += 22;
-    reasons.push("價格突破近 50 根高點，屬於較強突破結構。");
-  } else if (breakout20) {
-    raw += 14;
-    reasons.push("價格突破近 20 根高點，短線偏多結構成立。");
-  }
-  if (breakdown50) {
-    raw -= 22;
-    reasons.push("價格跌破近 50 根低點，屬於較強跌破結構。");
-  } else if (breakdown20) {
-    raw -= 14;
-    reasons.push("價格跌破近 20 根低點，短線偏空結構成立。");
-  }
-  if (!breakout20 && !breakdown20 && Math.abs(priceChangePct ?? 0) < 0.6) {
-    riskScore += 12;
-    warnings.push("價格仍在近 20 根區間內，沒有突破/跌破，容易盤整洗盤。 ");
-  }
-  if (bodyPct >= 4) {
-    riskScore += 10;
-    warnings.push(`單根K棒實體 ${bodyPct.toFixed(2)}% 過大，可能已經走完第一段，追單需降槓桿。`);
-  }
+  const high20 = recentHigh(ks, 20);
+  const low20 = recentLow(ks, 20);
+  const high50 = recentHigh(ks, 50);
+  const low50 = recentLow(ks, 50);
+  const breakout20 = last != null && high20 != null && last.close > high20;
+  const breakdown20 = last != null && low20 != null && last.close < low20;
+  const breakout50 = last != null && high50 != null && last.close > high50;
+  const breakdown50 = last != null && low50 != null && last.close < low50;
+  if (breakout50) score += 22;
+  else if (breakout20) score += 14;
+  if (breakdown50) score -= 22;
+  else if (breakdown20) score -= 14;
 
   if (lastRsi != null) {
     if (lastRsi >= 54 && lastRsi <= 68) score += 12;
