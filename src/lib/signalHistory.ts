@@ -164,7 +164,7 @@ export function autoRecordStrongSignal(args: {
 }) {
   const strength = args.signal.scores?.signalStrength ?? args.signal.confidence ?? 0;
   const risk = args.signal.scores?.riskScore ?? 100;
-  if (args.signal.side === "NEUTRAL" || strength < 68 || risk > 82) return { saved: false as const, reason: "not-qualified" as const };
+  if (args.signal.side === "NEUTRAL" || strength < 75 || risk > 78 || !(args.signal.grade === "A+" || args.signal.grade === "A")) return { saved: false as const, reason: "not-qualified" as const };
   const record = makeSignalRecord(args);
   if (!record) return { saved: false as const, reason: "invalid" as const };
   return upsertSignal(record, { dedupeMinutes: 15 });
@@ -224,7 +224,7 @@ export function autoRecordLiveTickerSignal(args: {
 }) {
   const strength = args.signal.scores?.signalStrength ?? args.signal.confidence ?? 0;
   const risk = args.signal.scores?.riskScore ?? 100;
-  if (args.signal.side === "NEUTRAL" || strength < 68 || risk > 82) return { saved: false as const, reason: "not-qualified" as const };
+  if (args.signal.side === "NEUTRAL" || strength < 75 || risk > 78 || !(args.signal.grade === "A+" || args.signal.grade === "A")) return { saved: false as const, reason: "not-qualified" as const };
   const record = makeLiveTickerSignalRecord(args);
   if (!record) return { saved: false as const, reason: "invalid" as const };
   return upsertSignal(record, { dedupeMinutes: 10 });

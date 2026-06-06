@@ -1,7 +1,7 @@
 import type { Kline, LSRatio, Premium, OIHist } from "./binance";
 
 export type SignalSide = "LONG" | "SHORT" | "NEUTRAL";
-export type SignalGrade = "A" | "B" | "C" | "WAIT";
+export type SignalGrade = "A+" | "A" | "B" | "C" | "WAIT";
 export type OIPhase = "新多增倉" | "新空增倉" | "空單回補" | "多單止損/去槓桿" | "OI中性";
 
 export interface TimeframeSignal {
@@ -109,6 +109,17 @@ function analyzeTimeframe(interval: string, klines: Kline[]): TimeframeSignal {
     if (priceChangePct > 1.0) score += 18;
     else if (priceChangePct < -1.0) score -= 18;
   }
+  if (structure === "BULL") { raw += 12; reasons.push("市場結構偏多：近期高點/低點抬高。"); }
+  else if (structure === "BEAR") { raw -= 12; reasons.push("市場結構偏空：近期高點/低點下移。"); }
+  else warnings.push("市場結構偏盤整，沒有明確 HH/HL 或 LH/LL。 ");
+
+  if (breakInfo.breakout) { raw += 22; reasons.push(`突破近 48 根 K 高點，具備順勢做多或 Pump 條件。`); }
+  if (breakInfo.breakdown) { raw -= 22; reasons.push(`跌破近 48 根 K 低點，具備順勢做空條件。`); }
+  if (!breakInfo.breakout && !breakInfo.breakdown && breakInfo.rangePos > 35 && breakInfo.rangePos < 65) {
+    riskScore += 10;
+    warnings.push(`價格位於近 48 根 K 區間中段 ${breakInfo.rangePos.toFixed(0)}%，追單勝率通常較差。`);
+  }
+
   if (lastRsi != null) {
     if (lastRsi >= 54 && lastRsi <= 68) score += 12;
     else if (lastRsi > 74) score -= 8;
@@ -232,8 +243,8 @@ export function fullMarketTickerSignal(args: {
   const shortScore = Math.round(clamp(50 - raw, 0, 100));
   let signalStrength = Math.round(clamp(Math.abs(raw) * 0.95 + liquidityScore * 0.32 - riskScore * 0.24, 0, 100));
   if (liquidityScore < 30) signalStrength = Math.min(signalStrength, 46);
-  const side: SignalSide = signalStrength >= 62 && raw >= 24 ? "LONG" : signalStrength >= 62 && raw <= -24 ? "SHORT" : "NEUTRAL";
-  const grade: SignalGrade = side === "NEUTRAL" ? "WAIT" : signalStrength >= 82 && riskScore <= 66 ? "A" : signalStrength >= 70 ? "B" : "C";
+  const side: SignalSide = signalStrength >= 72 && raw >= 30 ? "LONG" : signalStrength >= 72 && raw <= -30 ? "SHORT" : "NEUTRAL";
+  const grade: SignalGrade = side === "NEUTRAL" ? "WAIT" : signalStrength >= 92 && riskScore <= 52 ? "A+" : signalStrength >= 84 && riskScore <= 68 ? "A" : signalStrength >= 76 ? "B" : "C";
   const title = side === "LONG" ? `${grade}級強買觀察` : side === "SHORT" ? `${grade}級強賣觀察` : "觀望";
   const pumpScore = Math.round(clamp(
     (change > 0 ? Math.min(change, 35) * 1.9 : 0) +
@@ -285,8 +296,8 @@ export function pumpRadarSignal(args: {
   const rugRisk = quoteVol < 1_000_000 ? 28 : quoteVol < 5_000_000 ? 18 : change > 35 ? 26 : 0;
   const pumpScore = Math.round(clamp(volumeBucketScore * 0.42 + trendScore + breakoutScore - fundingPenalty - rugRisk, 0, 100));
   const riskScore = Math.round(clamp(30 + rugRisk + (change > 25 ? 16 : 0) + (fundingPct > 0.08 ? 22 : 0) - (isSmallCapFutures ? 6 : 0), 5, 100));
-  const side: SignalSide = pumpScore >= 68 && riskScore <= 82 ? "LONG" : "NEUTRAL";
-  const grade: SignalGrade = side === "NEUTRAL" ? "WAIT" : pumpScore >= 84 && riskScore <= 70 ? "A" : pumpScore >= 74 ? "B" : "C";
+  const side: SignalSide = pumpScore >= 80 && riskScore <= 78 ? "LONG" : "NEUTRAL";
+  const grade: SignalGrade = side === "NEUTRAL" ? "WAIT" : pumpScore >= 92 && riskScore <= 58 ? "A+" : pumpScore >= 86 && riskScore <= 70 ? "A" : pumpScore >= 80 ? "B" : "C";
   const reasons = [
     `Pump Score ${pumpScore}：以全市場 USDT 永續的漲幅、24h 區間位置、成交額與 Funding 綜合評分。`,
     `24h 區間位置 ${rangePos.toFixed(0)}%，越接近高位越像突破啟動。`,
@@ -322,6 +333,55 @@ export function pumpRadarSignal(args: {
   };
 }
 
+
+function rangePosition(last: number, lows: number[], highs: number[]): number {
+  const hi = Math.max(...highs);
+  const lo = Math.min(...lows);
+  if (!isFinite(hi) || !isFinite(lo) || hi <= lo) return 50;
+  return clamp(((last - lo) / (hi - lo)) * 100, 0, 100);
+}
+
+function recentBreakout(ks: Kline[], lookback = 48) {
+  const last = ks.at(-1);
+  const prev = ks.slice(Math.max(0, ks.length - lookback - 1), -1);
+  if (!last || prev.length < Math.min(20, lookback)) {
+    return { breakout: false, breakdown: false, rangePos: 50, prevHigh: undefined as number | undefined, prevLow: undefined as number | undefined };
+  }
+  const highs = prev.map((k) => k.high);
+  const lows = prev.map((k) => k.low);
+  const prevHigh = Math.max(...highs);
+  const prevLow = Math.min(...lows);
+  const rangePos = rangePosition(last.close, lows, highs);
+  return {
+    breakout: last.close > prevHigh,
+    breakdown: last.close < prevLow,
+    rangePos,
+    prevHigh,
+    prevLow,
+  };
+}
+
+function marketStructure(ks: Kline[], span = 12): "BULL" | "BEAR" | "RANGE" {
+  if (ks.length < span * 2) return "RANGE";
+  const a = ks.slice(-span * 2, -span);
+  const b = ks.slice(-span);
+  const aHigh = Math.max(...a.map((k) => k.high));
+  const aLow = Math.min(...a.map((k) => k.low));
+  const bHigh = Math.max(...b.map((k) => k.high));
+  const bLow = Math.min(...b.map((k) => k.low));
+  if (bHigh > aHigh && bLow > aLow) return "BULL";
+  if (bHigh < aHigh && bLow < aLow) return "BEAR";
+  return "RANGE";
+}
+
+function gradeFromQuality(signalStrength: number, riskScore: number, multiAgree: number, volumeScore: number, hasBreak: boolean): SignalGrade {
+  if (signalStrength >= 92 && riskScore <= 52 && multiAgree >= 0.75 && volumeScore >= 70 && hasBreak) return "A+";
+  if (signalStrength >= 84 && riskScore <= 68 && multiAgree >= 0.65 && volumeScore >= 55) return "A";
+  if (signalStrength >= 76 && riskScore <= 78) return "B";
+  if (signalStrength >= 68) return "C";
+  return "WAIT";
+}
+
 export function buildTradingSignal(args: {
   klines: Kline[];
   premium?: Premium | null;
@@ -348,6 +408,8 @@ export function buildTradingSignal(args: {
   const latestGlobal = args.globalLongShort?.at(-1);
   const longShortRatio = latestTop ? parseFloat(latestTop.longShortRatio) : latestGlobal ? parseFloat(latestGlobal.longShortRatio) : undefined;
   const oiPhase = calcOiPhase(priceChangePct, oiChangePct);
+  const breakInfo = recentBreakout(ks, 48);
+  const structure = marketStructure(ks, 12);
 
   const timeframes = args.multiKlines
     ? Object.entries(args.multiKlines).map(([interval, data]) => analyzeTimeframe(interval, data))
@@ -373,6 +435,17 @@ export function buildTradingSignal(args: {
   if (e20 != null && e50 != null) {
     if (e20 > e50) reasons.push("EMA20 高於 EMA50，主週期趨勢結構偏多。 ");
     else reasons.push("EMA20 低於 EMA50，主週期趨勢結構偏空。 ");
+  }
+
+  if (structure === "BULL") { raw += 12; reasons.push("市場結構偏多：近期高點/低點抬高。"); }
+  else if (structure === "BEAR") { raw -= 12; reasons.push("市場結構偏空：近期高點/低點下移。"); }
+  else warnings.push("市場結構偏盤整，沒有明確 HH/HL 或 LH/LL。 ");
+
+  if (breakInfo.breakout) { raw += 22; reasons.push(`突破近 48 根 K 高點，具備順勢做多或 Pump 條件。`); }
+  if (breakInfo.breakdown) { raw -= 22; reasons.push(`跌破近 48 根 K 低點，具備順勢做空條件。`); }
+  if (!breakInfo.breakout && !breakInfo.breakdown && breakInfo.rangePos > 35 && breakInfo.rangePos < 65) {
+    riskScore += 10;
+    warnings.push(`價格位於近 48 根 K 區間中段 ${breakInfo.rangePos.toFixed(0)}%，追單勝率通常較差。`);
   }
 
   if (lastRsi != null) {
@@ -425,16 +498,22 @@ export function buildTradingSignal(args: {
     100,
   ));
 
-  if ((volumeRatio ?? 1) < 0.5) signalStrength = Math.min(signalStrength, 34);
-  if (multiAgree < 0.5) signalStrength = Math.min(signalStrength, 58);
-  if (signalStrength < 60) {
-    longScore = Math.min(longScore, 64);
-    shortScore = Math.min(shortScore, 64);
+  const hasBreak = breakInfo.breakout || breakInfo.breakdown;
+  const noTradeReasons: string[] = [];
+  if ((volumeRatio ?? 1) < 0.8) { signalStrength = Math.min(signalStrength, 48); noTradeReasons.push("量能倍率低於 0.8x"); }
+  if (multiAgree < 0.5) { signalStrength = Math.min(signalStrength, 58); noTradeReasons.push("多週期方向不同步"); }
+  if (!hasBreak && structure === "RANGE") { signalStrength = Math.min(signalStrength, 66); noTradeReasons.push("沒有突破/跌破，且結構盤整"); }
+  if (riskScore > 82) { signalStrength = Math.min(signalStrength, 62); noTradeReasons.push("Risk Score 過高"); }
+  if ((oiPhase === "OI中性" || oiScore < 45) && signalStrength < 86) { signalStrength = Math.min(signalStrength, 74); }
+  if (signalStrength < 75) {
+    longScore = Math.min(longScore, 68);
+    shortScore = Math.min(shortScore, 68);
   }
 
-  const side: SignalSide = signalStrength >= 60 && raw >= 24 ? "LONG" : signalStrength >= 60 && raw <= -24 ? "SHORT" : "NEUTRAL";
-  const grade: SignalGrade = side === "NEUTRAL" ? "WAIT" : signalStrength >= 80 && riskScore <= 68 && multiAgree >= 0.75 ? "A" : signalStrength >= 68 ? "B" : "C";
-  const confidence = Math.round(clamp(signalStrength - Math.max(0, riskScore - 70) * 0.25, 18, 95));
+  const side: SignalSide = signalStrength >= 75 && raw >= 32 ? "LONG" : signalStrength >= 75 && raw <= -32 ? "SHORT" : "NEUTRAL";
+  const grade: SignalGrade = side === "NEUTRAL" ? "WAIT" : gradeFromQuality(signalStrength, riskScore, multiAgree, volumeScore, hasBreak);
+  const confidence = Math.round(clamp(signalStrength - Math.max(0, riskScore - 70) * 0.35, 18, 95));
+  if (side === "NEUTRAL" && noTradeReasons.length) warnings.push(`NO TRADE：${noTradeReasons.join("、")}，不要硬開單。`);
 
   const title = side === "LONG" ? `${grade}級做多觀察` : side === "SHORT" ? `${grade}級做空觀察` : "觀望 / 訊號不足";
   const summary = side === "LONG"
@@ -455,7 +534,7 @@ export function buildTradingSignal(args: {
     summary,
     reasons: reasons.length ? reasons : ["資料不足或各指標互相抵消，暫不給明確方向。"],
     warnings,
-    risk: "這是短線輔助系統，不是自動下單。Signal Strength < 60、量能 < 0.5x、Risk > 80 時，應以觀望或小倉測試為主。",
+    risk: "這是短線輔助系統，不是自動下單。Signal Strength < 75、量能 < 0.8x、多週期矛盾、Risk > 82 時，應以觀望或小倉測試為主。",
     scores: { longScore, shortScore, riskScore: Math.round(clamp(riskScore, 5, 100)), signalStrength, pumpScore, trendScore, volumeScore, oiScore },
     metrics: { rsi: lastRsi, emaFast: e20, emaSlow: e50, priceChangePct, volumeRatio, oiChangePct, fundingPct, longShortRatio, signalStrength, pumpScore, oiPhase, multiAgree },
     timeframes,

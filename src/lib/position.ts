@@ -71,7 +71,13 @@ export function buildPositionPlan(args: {
   const riskScore = signal.scores?.riskScore ?? 50;
   const longScore = signal.scores?.longScore ?? 50;
   const shortScore = signal.scores?.shortScore ?? 50;
-  const direction: TradeDirection = signal.side === "LONG" && longScore >= 68 ? "LONG" : signal.side === "SHORT" && shortScore >= 68 ? "SHORT" : "WAIT";
+  const strength = signal.scores?.signalStrength ?? signal.confidence ?? 0;
+  const isActionableGrade = signal.grade === "A+" || signal.grade === "A";
+  const direction: TradeDirection = signal.side === "LONG" && longScore >= 75 && strength >= 75 && isActionableGrade
+    ? "LONG"
+    : signal.side === "SHORT" && shortScore >= 75 && strength >= 75 && isActionableGrade
+      ? "SHORT"
+      : "WAIT";
 
   const baseStopPct = clamp(atrPct * 1.1 + riskScore * 0.015, 1.2, 6.5);
   const tp1Pct = clamp(baseStopPct * 1.15, 1.8, 8);
@@ -133,13 +139,13 @@ export function buildPositionPlan(args: {
     takeProfit1: 0,
     takeProfit2: 0,
     takeProfit3: 0,
-    invalidation: "目前多空分數不足，不建議硬做；等 Long 或 Short Score 超過 68 再看。",
+    invalidation: "目前多空分數不足，不建議硬做；等 A/A+ 訊號、Signal Strength ≥ 75、且 Long/Short Score ≥ 75 再看。",
     holdTime: "觀望，等待更強訊號",
     planTitle: "暫不進場",
     action: "訊號沒有明顯優勢，容易來回洗。先放進觀察清單，不要急著開單。",
     exitRules: [
       "沒有明確方向時，不要因為怕錯過而進場",
-      "等大額買賣單、OI、Funding、K 線方向一致再做",
+      "等多週期、OI四象限、量能、突破/跌破方向一致再做",
       "若已持倉，至少把停損設在最近高低點外側",
     ],
     riskReward: "尚未形成有效交易計畫",
