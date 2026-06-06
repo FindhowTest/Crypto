@@ -8,7 +8,7 @@ import {
 } from "@/lib/binance";
 import { buildTradingSignal, type TradingSignal } from "@/lib/signal";
 import { buildPositionPlan, type PositionPlan } from "@/lib/position";
-import { autoRecordStrongSignal, getSignals, makeSignalRecord, upsertSignal } from "@/lib/signalHistory";
+import { autoRecordStrongSignal, calcSignalReturnPct, getSignals, makeSignalRecord, upsertSignal, type SignalRecord } from "@/lib/signalHistory";
 import { generateHistoricalSignals, summarizeHistoricalSignals, type BacktestSummary } from "@/lib/backtestSignal";
 
 export const Route = createFileRoute("/symbol/$symbol")({
@@ -46,6 +46,7 @@ function SymbolPage() {
       <main className="max-w-7xl mx-auto px-4 py-4 grid gap-4">
         <PriceHeader symbol={symbol} />
         <SignalCard symbol={symbol} interval={interval} />
+        <ActiveSignalManager symbol={symbol} />
         <BigOrderFlow symbol={symbol} />
 
         <section className="rounded-lg border border-border bg-card p-3">
@@ -207,6 +208,106 @@ function SignalCard({ symbol, interval }: { symbol: string; interval: Interval }
 }
 
 
+
+
+function ActiveSignalManager({ symbol }: { symbol: string }) {
+  const [record, setRecord] = useState<SignalRecord | null>(null);
+  const [price, setPrice] = useState<number | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      const now = Date.now();
+      const latest = getSignals()
+        .filter((x) => x.symbol === symbol)
+        .filter((x) => x.status === "OPEN" || x.status === "TP1" || x.status === "TP2" || x.status === "TP3")
+        .filter((x) => now - x.time <= 24 * 60 * 60 * 1000)
+        .sort((a, b) => b.time - a.time)[0] ?? null;
+      if (!alive) return;
+      setRecord(latest);
+      try {
+        const p = await getPrice(symbol);
+        if (!alive) return;
+        setPrice(parseFloat(p.price));
+      } catch {
+        // ignore temporary network errors
+      }
+    };
+    load();
+    const t = window.setInterval(load, 10000);
+    return () => { alive = false; window.clearInterval(t); };
+  }, [symbol]);
+
+  if (!record) {
+    return (
+      <section className="rounded-lg border border-border bg-card p-4">
+        <div className="text-xs text-muted-foreground">開單管理 · 最近 24 小時 LIVE 訊號</div>
+        <h2 className="text-base font-semibold mt-1">目前沒有可管理的 LIVE 訊號</h2>
+        <p className="text-xs text-muted-foreground mt-1">等圖上出現 LIVE BUY / LIVE SELL，或手動記錄訊號後，這裡會自動顯示 Entry / SL / TP 與目前該不該跑。</p>
+      </section>
+    );
+  }
+
+  const isBuy = record.side === "BUY";
+  const current = price ?? record.entryPrice;
+  const pnl = calcSignalReturnPct(record.side, record.entryPrice, current) ?? 0;
+  const hitTp1 = !!record.tp1 && (isBuy ? current >= record.tp1 : current <= record.tp1);
+  const hitTp2 = !!record.tp2 && (isBuy ? current >= record.tp2 : current <= record.tp2);
+  const hitTp3 = !!record.tp3 && (isBuy ? current >= record.tp3 : current <= record.tp3);
+  const hitSl = !!record.sl && (isBuy ? current <= record.sl : current >= record.sl);
+  const sideText = isBuy ? "做多 BUY" : "做空 SELL";
+  const tone = isBuy ? "text-bull border-bull/40 bg-bull/5" : "text-bear border-bear/40 bg-bear/5";
+  const moveStop = hitTp2 ? "TP2 已達，可再出 30%，剩餘小倉用移動停利。" : hitTp1 ? "TP1 已達，建議先出 30%，並把停損移到進場價附近。" : "尚未到 TP1，嚴格遵守 SL，不要凹單。";
+  const action = hitSl ? "已觸發 SL 條件，應該優先離場或至少大幅降倉。" : hitTp3 ? "TP3 已達，這筆單已完成主要目標，不建議再貪。" : moveStop;
+  const trailingPct = Math.max(1.2, Math.min(4.5, (record.riskScore || 50) / 30));
+
+  return (
+    <section className={`rounded-lg border p-4 ${tone}`}>
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
+        <div>
+          <div className="text-xs text-muted-foreground">LIVE 開單管理 · 由最近即時訊號產生</div>
+          <h2 className="text-lg font-semibold tracking-tight text-foreground">{sideText} {record.grade} · 強度 {Math.round(record.signalStrength)}%</h2>
+          <p className="text-xs text-muted-foreground mt-1">這區是給你開單後管理用；訊號會留在 Strategy Lab，後續可驗證 TP / SL / 15m / 1h / 4h / 24h 結果。</p>
+        </div>
+        <div className="text-right text-xs">
+          <div className="text-muted-foreground">目前浮動</div>
+          <div className={`text-2xl font-semibold tabular-nums ${pnl >= 0 ? "text-bull" : "text-bear"}`}>{pnl >= 0 ? "+" : ""}{pnl.toFixed(2)}%</div>
+          <div className="text-muted-foreground mt-1">現價 {fmtPrice(current)}</div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-2 text-xs">
+        <SignalMetric label="Entry 參考進場" value={fmtPrice(record.entryPrice)} />
+        <SignalMetric label="SL 停損" value={record.sl ? fmtPrice(record.sl) : "—"} />
+        <SignalMetric label="TP1 出30%" value={record.tp1 ? fmtPrice(record.tp1) : "—"} />
+        <SignalMetric label="TP2 再出30%" value={record.tp2 ? fmtPrice(record.tp2) : "—"} />
+        <SignalMetric label="TP3 留小倉" value={record.tp3 ? fmtPrice(record.tp3) : "—"} />
+        <SignalMetric label="狀態" value={hitSl ? "SL 風險" : hitTp3 ? "TP3 達成" : hitTp2 ? "TP2 達成" : hitTp1 ? "TP1 達成" : "持有中"} />
+      </div>
+
+      <div className="grid md:grid-cols-2 gap-3 mt-3">
+        <div className="rounded-md border border-border bg-card/40 p-3">
+          <div className="text-xs font-medium text-foreground mb-2">現在該怎麼做</div>
+          <ul className="space-y-1 text-xs text-muted-foreground list-disc pl-4">
+            <li>{action}</li>
+            <li>到 TP1 前不要加碼；到 TP1 後先收 30%，避免有賺變沒賺。</li>
+            <li>若反向 LIVE 訊號出現，或大額反向單連續出現，先減倉。</li>
+            <li>若已達 TP2，剩餘部位可用約 {trailingPct.toFixed(1)}% 回撤作移動停利。</li>
+          </ul>
+        </div>
+        <div className="rounded-md border border-border bg-card/40 p-3">
+          <div className="text-xs font-medium text-foreground mb-2">失效 / 風控</div>
+          <ul className="space-y-1 text-xs text-muted-foreground list-disc pl-4">
+            <li>跌破/突破 SL 價，不要凹單，先出場再等下一筆訊號。</li>
+            <li>若 Signal Strength 後續跌破 55，代表原訊號優勢消失。</li>
+            <li>垃圾幣波動大，建議用小倉位；A 級也不是保證獲利。</li>
+            <li>這筆訊號來源：{record.source ?? "DETAIL"}，週期：{record.interval}。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  );
+}
 
 function TimeframeConsensus({ timeframes }: { timeframes: NonNullable<TradingSignal["timeframes"]> }) {
   return (
