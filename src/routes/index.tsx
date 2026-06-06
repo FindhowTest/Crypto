@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { getAll24h, getAllPremium, fmtNum, fmtPrice, type Ticker24h, type Premium } from "@/lib/binance";
 import { simpleTickerSignal } from "@/lib/signal";
-import { autoRecordLiveTickerSignal } from "@/lib/signalHistory";
+import { autoRecordLiveTickerSignal, getSignals, type SignalRecord } from "@/lib/signalHistory";
 import { TIMEZONE_OPTIONS, formatSignalDateTime, formatSignalTimeOnly, getSelectedTimezone, setSelectedTimezone } from "@/lib/timezone";
 
 export const Route = createFileRoute("/")({
@@ -169,8 +169,30 @@ function Index() {
 
 
 function LiveSignalBoard({ rows, timezone }: { rows: Row[]; timezone: string }) {
-  const now = Date.now();
-  const items = useMemo(() => {
+  const [now, setNow] = useState(() => Date.now());
+  const [recentRecords, setRecentRecords] = useState<SignalRecord[]>([]);
+
+  useEffect(() => {
+    const load = () => {
+      const cutoff = Date.now() - 60 * 60 * 1000;
+      const records = getSignals()
+        .filter((r) => r.time >= cutoff)
+        .filter((r) => r.status === "OPEN")
+        .filter((r) => r.signalStrength >= 68 && r.riskScore <= 82)
+        .sort((a, b) => b.signalStrength - a.signalStrength || b.time - a.time)
+        .slice(0, 12);
+      setRecentRecords(records);
+      setNow(Date.now());
+    };
+
+    load();
+    const timer = window.setInterval(load, 5000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const rowMap = useMemo(() => new Map(rows.map((r) => [r.symbol, r])), [rows]);
+
+  const quickItems = useMemo(() => {
     return rows
       .map((r) => {
         const sig = simpleTickerSignal(r.priceChangePercent, r.funding, r.quoteVolume);
@@ -180,16 +202,14 @@ function LiveSignalBoard({ rows, timezone }: { rows: Row[]; timezone: string }) 
         const side = sig.side === "LONG" ? "BUY" : sig.side === "SHORT" ? "SELL" : "WAIT";
         const grade = sig.grade;
         const qualified = side !== "WAIT" && strength >= 68 && risk <= 82 && Number.isFinite(price);
-        return { r, sig, strength, risk, price, side, grade, qualified };
+        return { type: "quick" as const, r, sig, strength, risk, price, side, grade, qualified, time: now, sourceLabel: "主表快速掃描" };
       })
-      .filter((x) => x.qualified)
-      .sort((a, b) => b.strength - a.strength || a.risk - b.risk)
-      .slice(0, 12);
-  }, [rows]);
+      .filter((x) => x.qualified);
+  }, [rows, now]);
 
   useEffect(() => {
-    if (items.length === 0) return;
-    for (const item of items.slice(0, 8)) {
+    if (quickItems.length === 0) return;
+    for (const item of quickItems.slice(0, 8)) {
       autoRecordLiveTickerSignal({
         symbol: item.r.symbol,
         interval: "LIVE",
@@ -198,7 +218,42 @@ function LiveSignalBoard({ rows, timezone }: { rows: Row[]; timezone: string }) 
         time: Date.now(),
       });
     }
-  }, [items.map((x) => `${x.r.symbol}:${x.side}:${Math.floor(x.strength)}:${Math.floor(x.price)}`).join("|")]);
+  }, [quickItems.map((x) => `${x.r.symbol}:${x.side}:${Math.floor(x.strength)}:${Math.floor(x.price)}`).join("|")]);
+
+  const recordItems = useMemo(() => {
+    return recentRecords.map((rec) => {
+      const r = rowMap.get(rec.symbol);
+      const price = r ? parseFloat(r.lastPrice) : rec.entryPrice;
+      return {
+        type: "record" as const,
+        rec,
+        r,
+        strength: rec.signalStrength,
+        risk: rec.riskScore,
+        price,
+        side: rec.side,
+        grade: rec.grade,
+        time: rec.time,
+        sourceLabel: rec.source === "DETAIL" ? "明細頁多因子 LIVE" : rec.source === "MANUAL" ? "手動記錄" : "主表快速掃描",
+      };
+    });
+  }, [recentRecords, rowMap]);
+
+  const items = useMemo(() => {
+    const map = new Map<string, (typeof quickItems[number]) | (typeof recordItems[number])>();
+    for (const item of [...quickItems, ...recordItems]) {
+      const symbol = item.type === "quick" ? item.r.symbol : item.rec.symbol;
+      const side = item.side;
+      const key = `${symbol}-${side}`;
+      const old = map.get(key);
+      if (!old || item.strength > old.strength || (item.strength === old.strength && item.time > old.time)) {
+        map.set(key, item);
+      }
+    }
+    return [...map.values()]
+      .sort((a, b) => b.strength - a.strength || a.risk - b.risk || b.time - a.time)
+      .slice(0, 12);
+  }, [quickItems, recordItems]);
 
   return (
     <section className="rounded-lg border border-primary/30 bg-primary/5 p-3 mb-4">
@@ -206,7 +261,7 @@ function LiveSignalBoard({ rows, timezone }: { rows: Row[]; timezone: string }) 
         <div>
           <h2 className="text-sm font-medium">⚡ LIVE 即時訊號榜</h2>
           <p className="text-xs text-muted-foreground mt-1">
-            主表每 5 秒掃描全部 USDT-M 合約；符合 Signal Strength ≥ 68、Risk ≤ 82 才出現，並自動存入 Strategy Lab，之後會變成歷史驗證依據。
+            來源合併：主表每 5 秒快速掃描 + 明細頁多因子 LIVE 已自動記錄訊號；符合 Signal Strength ≥ 68、Risk ≤ 82 才顯示，之後會進 Strategy Lab 驗證。
           </p>
         </div>
         <div className="text-right text-xs text-muted-foreground">
@@ -221,16 +276,18 @@ function LiveSignalBoard({ rows, timezone }: { rows: Row[]; timezone: string }) 
       ) : (
         <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-2 text-xs">
           {items.map((x) => {
+            const symbol = x.type === "quick" ? x.r.symbol : x.rec.symbol;
             const isBuy = x.side === "BUY";
             const tone = isBuy ? "text-bull" : "text-bear";
-            const tp1 = isBuy ? x.price * 1.025 : x.price * 0.975;
-            const sl = isBuy ? x.price * 0.975 : x.price * 1.025;
+            const tp1 = x.type === "record" && x.rec.tp1 ? x.rec.tp1 : isBuy ? x.price * 1.025 : x.price * 0.975;
+            const sl = x.type === "record" && x.rec.sl ? x.rec.sl : isBuy ? x.price * 0.975 : x.price * 1.025;
             return (
-              <Link key={`${x.r.symbol}-${x.side}`} to="/symbol/$symbol" params={{ symbol: x.r.symbol }} className="rounded-md border border-border bg-background/60 p-3 hover:bg-accent/30 transition-colors">
+              <Link key={`${symbol}-${x.side}-${x.type}`} to="/symbol/$symbol" params={{ symbol }} className="rounded-md border border-border bg-background/60 p-3 hover:bg-accent/30 transition-colors">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="font-semibold text-foreground">{x.r.symbol}</div>
+                    <div className="font-semibold text-foreground">{symbol}</div>
                     <div className={`mt-1 font-semibold ${tone}`}>{x.side} {x.grade} · 即時可觀察</div>
+                    <div className="mt-1 text-muted-foreground">來源：{x.sourceLabel}</div>
                   </div>
                   <div className="text-right tabular-nums">
                     <div className={`text-lg font-semibold ${tone}`}>{Math.round(x.strength)}</div>
@@ -242,7 +299,7 @@ function LiveSignalBoard({ rows, timezone }: { rows: Row[]; timezone: string }) 
                   <div>TP1 <span className="text-foreground tabular-nums">{fmtPrice(tp1)}</span></div>
                   <div>SL <span className="text-foreground tabular-nums">{fmtPrice(sl)}</span></div>
                 </div>
-                <div className="mt-2 text-muted-foreground">出現時間 {formatSignalDateTime(now, timezone)} · 後續自動進 Strategy Lab 驗證</div>
+                <div className="mt-2 text-muted-foreground">出現時間 {formatSignalDateTime(x.time, timezone)} · 後續自動進 Strategy Lab 驗證</div>
               </Link>
             );
           })}
