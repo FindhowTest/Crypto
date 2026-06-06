@@ -75,14 +75,15 @@ function Index() {
 
   return (
     <div className="min-h-screen">
-      <header className="border-b border-border bg-card/40 backdrop-blur sticky top-0 z-10">
-        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center gap-4">
+      <header className="safe-header border-b border-border bg-card/40 backdrop-blur sticky top-0 z-10">
+        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center gap-4 min-h-[56px]">
           <h1 className="text-lg font-semibold tracking-tight">
             <span className="text-primary">Binance</span> Futures
           </h1>
           <nav className="flex items-center gap-3 text-sm text-muted-foreground">
             <Link to="/" className="hover:text-foreground" activeOptions={{ exact: true }} activeProps={{ className: "text-foreground" }}>合約</Link>
             <Link to="/stocks/aapl" className="hover:text-foreground" activeProps={{ className: "text-foreground" }}>AAPL</Link>
+            <Link to="/strategy-lab" className="hover:text-foreground" activeProps={{ className: "text-foreground" }}>Strategy Lab</Link>
           </nav>
           <div className="ml-auto w-full max-w-xs">
             <input
@@ -118,7 +119,7 @@ function Index() {
               {filtered.map((r) => {
                 const chg = parseFloat(r.priceChangePercent);
                 const fr = r.funding ? parseFloat(r.funding) * 100 : null;
-                const sig = simpleTickerSignal(r.priceChangePercent, r.funding);
+                const sig = simpleTickerSignal(r.priceChangePercent, r.funding, r.quoteVolume);
                 const sigCls = sig.side === "LONG" ? "text-bull" : sig.side === "SHORT" ? "text-bear" : "text-muted-foreground";
                 return (
                   <Link
@@ -154,8 +155,8 @@ function StrongSignalBoard({ rows }: { rows: Row[] }) {
   const items = useMemo(() => {
     return rows
       .map((r) => {
-        const sig = simpleTickerSignal(r.priceChangePercent, r.funding);
-        const strength = Math.max(sig.scores?.longScore ?? 0, sig.scores?.shortScore ?? 0);
+        const sig = simpleTickerSignal(r.priceChangePercent, r.funding, r.quoteVolume);
+        const strength = sig.scores?.signalStrength ?? Math.max(sig.scores?.longScore ?? 0, sig.scores?.shortScore ?? 0);
         const risk = sig.scores?.riskScore ?? 50;
         const price = parseFloat(r.lastPrice);
         const chg = parseFloat(r.priceChangePercent);
@@ -163,13 +164,13 @@ function StrongSignalBoard({ rows }: { rows: Row[] }) {
         const tp1 = sig.side === "LONG" ? price * 1.05 : sig.side === "SHORT" ? price * 0.95 : price;
         const sl = sig.side === "LONG" ? price * 0.97 : sig.side === "SHORT" ? price * 1.03 : price;
         const tag = sig.side === "LONG"
-          ? risk >= 75 ? "疑似誘多" : isTrashVol ? "垃圾幣起飛觀察" : "強烈做多觀察"
+          ? risk >= 75 ? "偏多但風險高" : isTrashVol ? "垃圾幣起飛觀察" : `${sig.grade}級做多觀察`
           : sig.side === "SHORT"
-            ? risk >= 75 ? "殺多/回落風險" : "強烈做空觀察"
+            ? risk >= 75 ? "偏空但易反彈" : `${sig.grade}級做空觀察`
             : "觀望";
         return { r, sig, strength, risk, price, chg, tp1, sl, tag };
       })
-      .filter((x) => x.sig.side !== "NEUTRAL" && x.strength >= 68)
+      .filter((x) => x.sig.side !== "NEUTRAL" && x.strength >= 45)
       .sort((a, b) => b.strength - a.strength || b.risk - a.risk)
       .slice(0, 8);
   }, [rows]);
@@ -179,9 +180,9 @@ function StrongSignalBoard({ rows }: { rows: Row[] }) {
       <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
         <div>
           <h2 className="text-sm font-medium">🔥 短線強訊號榜</h2>
-          <p className="text-xs text-muted-foreground mt-1">依 24h 動能、Funding、成交額快速篩選。真正下單前仍要進明細頁看 K 線、OI、大額單與止盈止損計畫。</p>
+          <p className="text-xs text-muted-foreground mt-1">v5 先用 24h 動能、Funding、成交額做第一層過濾；真正下單前請進明細頁確認多週期、OI四象限、量能與 TP/SL。</p>
         </div>
-        <div className="text-xs text-muted-foreground">只列出分數 ≥ 68 的標的</div>
+        <div className="text-xs text-muted-foreground">只列 Signal Strength 較高的標的</div>
       </div>
       {items.length === 0 ? (
         <div className="text-xs text-muted-foreground py-3 text-center">目前沒有足夠強的短線訊號。</div>

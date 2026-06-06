@@ -69,6 +69,7 @@
     "zod": "^3.24.2"
   },
   "devDependencies": {
+    "@babel/parser": "^7.26.10",
     "@eslint/js": "^9.32.0",
     "@lovable.dev/vite-tanstack-config": "^2.1.1",
     "@types/node": "^22.16.5",
@@ -85,10 +86,9 @@
     "prettier": "^3.7.3",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.56.1",
-    "vite": "^7.3.1",
-    "@babel/parser": "^7.26.10"
+    "vite": "^7.3.1"
   },
   "engines": {
-    "node": "20.x"
+    "node": ">=22.12.0"
   }
 }

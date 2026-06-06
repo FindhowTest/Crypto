@@ -9,10 +9,16 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as StrategyLabRouteImport } from './routes/strategy-lab'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as SymbolSymbolRouteImport } from './routes/symbol.$symbol'
 import { Route as StocksAaplRouteImport } from './routes/stocks.aapl'
 
+const StrategyLabRoute = StrategyLabRouteImport.update({
+  id: '/strategy-lab',
+  path: '/strategy-lab',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
@@ -31,36 +37,47 @@ const StocksAaplRoute = StocksAaplRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/strategy-lab': typeof StrategyLabRoute
   '/stocks/aapl': typeof StocksAaplRoute
   '/symbol/$symbol': typeof SymbolSymbolRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/strategy-lab': typeof StrategyLabRoute
   '/stocks/aapl': typeof StocksAaplRoute
   '/symbol/$symbol': typeof SymbolSymbolRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/strategy-lab': typeof StrategyLabRoute
   '/stocks/aapl': typeof StocksAaplRoute
   '/symbol/$symbol': typeof SymbolSymbolRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/stocks/aapl' | '/symbol/$symbol'
+  fullPaths: '/' | '/strategy-lab' | '/stocks/aapl' | '/symbol/$symbol'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/stocks/aapl' | '/symbol/$symbol'
-  id: '__root__' | '/' | '/stocks/aapl' | '/symbol/$symbol'
+  to: '/' | '/strategy-lab' | '/stocks/aapl' | '/symbol/$symbol'
+  id: '__root__' | '/' | '/strategy-lab' | '/stocks/aapl' | '/symbol/$symbol'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  StrategyLabRoute: typeof StrategyLabRoute
   StocksAaplRoute: typeof StocksAaplRoute
   SymbolSymbolRoute: typeof SymbolSymbolRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/strategy-lab': {
+      id: '/strategy-lab'
+      path: '/strategy-lab'
+      fullPath: '/strategy-lab'
+      preLoaderRoute: typeof StrategyLabRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/': {
       id: '/'
       path: '/'
@@ -87,6 +104,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  StrategyLabRoute: StrategyLabRoute,
   StocksAaplRoute: StocksAaplRoute,
   SymbolSymbolRoute: SymbolSymbolRoute,
 }

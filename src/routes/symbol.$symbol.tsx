@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createChart, CandlestickSeries, HistogramSeries, LineSeries, type IChartApi, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
+import { createChart, createSeriesMarkers, CandlestickSeries, HistogramSeries, LineSeries, type IChartApi, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import {
   getKlines, getPremium, getOpenInterest, getOIHist, getTopLongShortAccount, getGlobalLongShort, getPrice,
   fmtNum, fmtPrice,
@@ -8,6 +8,8 @@ import {
 } from "@/lib/binance";
 import { buildTradingSignal, type TradingSignal } from "@/lib/signal";
 import { buildPositionPlan, type PositionPlan } from "@/lib/position";
+import { autoRecordStrongSignal, getSignals, makeSignalRecord, upsertSignal } from "@/lib/signalHistory";
+import { generateHistoricalSignals, summarizeHistoricalSignals, type BacktestSummary } from "@/lib/backtestSignal";
 
 export const Route = createFileRoute("/symbol/$symbol")({
   head: ({ params }) => ({
@@ -32,11 +34,12 @@ function SymbolPage() {
 
   return (
     <div className="min-h-screen">
-      <header className="border-b border-border bg-card/40 backdrop-blur sticky top-0 z-10">
-        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center gap-3">
+      <header className="safe-header border-b border-border bg-card/40 backdrop-blur sticky top-0 z-10">
+        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center gap-3 min-h-[56px]">
           <Link to="/" className="text-sm text-muted-foreground hover:text-foreground">← 返回</Link>
           <h1 className="text-base font-semibold tracking-tight">{symbol}</h1>
           <span className="text-xs text-muted-foreground">USDT-M 永續</span>
+          <Link to="/strategy-lab" className="ml-auto text-xs text-muted-foreground hover:text-foreground">Strategy Lab</Link>
         </div>
       </header>
 
@@ -47,7 +50,10 @@ function SymbolPage() {
 
         <section className="rounded-lg border border-border bg-card p-3">
           <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-medium">K 線</h2>
+            <div>
+              <h2 className="text-sm font-medium">K 線</h2>
+              <p className="text-[11px] text-muted-foreground mt-0.5">歷史 BUY/SELL 是用當前週期 K 線回推的策略標記；即時強訊號會另存到 Strategy Lab 驗證。</p>
+            </div>
             <div className="flex gap-1">
               {INTERVALS.map((iv) => (
                 <button
@@ -87,22 +93,37 @@ function SignalCard({ symbol, interval }: { symbol: string; interval: Interval }
   const [signal, setSignal] = useState<TradingSignal | null>(null);
   const [plan, setPlan] = useState<PositionPlan | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [saveMsg, setSaveMsg] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
     const tick = async () => {
       try {
-        const [klines, premium, oiHist, topLongShort, globalLongShort] = await Promise.all([
-          getKlines(symbol, interval, 160),
+        const [klines, k5m, k15m, k1h, k4h, premium, oiHist, topLongShort, globalLongShort] = await Promise.all([
+          getKlines(symbol, interval, 180),
+          getKlines(symbol, "5m", 180).catch(() => []),
+          getKlines(symbol, "15m", 180).catch(() => []),
+          getKlines(symbol, "1h", 180).catch(() => []),
+          getKlines(symbol, "4h", 180).catch(() => []),
           getPremium(symbol).catch(() => null),
           getOIHist(symbol, "5m", 96).catch(() => []),
           getTopLongShortAccount(symbol, "5m", 96).catch(() => []),
           getGlobalLongShort(symbol, "5m", 96).catch(() => []),
         ]);
         if (!alive) return;
-        const nextSignal = buildTradingSignal({ klines, premium, oiHist, topLongShort, globalLongShort });
+        const nextSignal = buildTradingSignal({
+          klines,
+          premium,
+          oiHist,
+          topLongShort,
+          globalLongShort,
+          multiKlines: { "5m": k5m, "15m": k15m, "1h": k1h, "4h": k4h },
+        });
+        const nextPlan = buildPositionPlan({ symbol, klines, signal: nextSignal });
         setSignal(nextSignal);
-        setPlan(buildPositionPlan({ symbol, klines, signal: nextSignal }));
+        setPlan(nextPlan);
+        const saved = autoRecordStrongSignal({ symbol, interval, signal: nextSignal, plan: nextPlan });
+        if (saved.saved) setSaveMsg("已自動記錄強訊號，可到 Strategy Lab 驗證結果");
         setErr(null);
       } catch (e) {
         if (!alive) return;
@@ -116,35 +137,56 @@ function SignalCard({ symbol, interval }: { symbol: string; interval: Interval }
 
   const tone = signal?.side === "LONG" ? "text-bull border-bull/40 bg-bull/5" : signal?.side === "SHORT" ? "text-bear border-bear/40 bg-bear/5" : "text-muted-foreground border-border bg-card";
   const badge = signal?.side === "LONG" ? "做多 / 偏多" : signal?.side === "SHORT" ? "做空 / 偏空" : "觀望";
+  const saveCurrentSignal = () => {
+    if (!signal || !plan) return;
+    const record = makeSignalRecord({ symbol, interval, signal, plan });
+    if (!record) {
+      setSaveMsg("目前不是有效做多/做空訊號，未記錄");
+      return;
+    }
+    const result = upsertSignal(record, { dedupeMinutes: 1 });
+    setSaveMsg(result.saved ? "已記錄這筆訊號，可到 Strategy Lab 查看勝率" : "這個時間點已有相同方向訊號，避免重複記錄");
+  };
 
   return (
     <section className={`rounded-lg border p-4 ${tone}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <div className="text-xs text-muted-foreground mb-1">AI 規則訊號 · {interval} 週期 · 每 30 秒更新</div>
+          <div className="text-xs text-muted-foreground mb-1">AI v5 多因子訊號 · 多週期/OI/量能 · 每 30 秒更新</div>
           <h2 className="text-xl font-semibold tracking-tight text-foreground">{signal ? signal.title : "訊號計算中…"}</h2>
           <p className="text-sm mt-1 text-muted-foreground">{err ? `訊號載入失敗：${err}` : signal?.summary ?? "正在讀取 K 線、OI、Funding、多空比。"}</p>
         </div>
         <div className="text-right">
           <div className={`inline-flex rounded-full px-3 py-1 text-sm font-medium ${signal?.side === "LONG" ? "bg-bull/15 text-bull" : signal?.side === "SHORT" ? "bg-bear/15 text-bear" : "bg-secondary text-muted-foreground"}`}>{badge}</div>
-          <div className="mt-2 text-xs text-muted-foreground">信心分數</div>
-          <div className="text-2xl font-semibold tabular-nums text-foreground">{signal ? `${signal.confidence}%` : "—"}</div>
+          <div className="mt-2 text-xs text-muted-foreground">Signal Strength</div>
+          <div className="text-2xl font-semibold tabular-nums text-foreground">{signal ? `${signal.scores?.signalStrength ?? signal.confidence}%` : "—"}</div>
+          <div className="text-[11px] text-muted-foreground mt-1">信心 {signal ? `${signal.confidence}%` : "—"}</div>
+          <button onClick={saveCurrentSignal} disabled={!signal || !plan} className="mt-2 rounded-md border border-border bg-background/50 px-3 py-1.5 text-xs text-foreground hover:bg-accent disabled:opacity-40">
+            記錄這筆訊號
+          </button>
         </div>
       </div>
+      {saveMsg && <div className="mt-3 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">{saveMsg}</div>}
 
       {signal && (
         <>
           <div className="grid sm:grid-cols-4 gap-2 mt-4 text-xs">
             <SignalMetric label="Long Score" value={signal.scores ? `${signal.scores.longScore}` : undefined} />
             <SignalMetric label="Short Score" value={signal.scores ? `${signal.scores.shortScore}` : undefined} />
+            <SignalMetric label="Signal Strength" value={signal.scores ? `${signal.scores.signalStrength}` : undefined} />
             <SignalMetric label="Risk Score" value={signal.scores ? `${signal.scores.riskScore}` : undefined} />
+            <SignalMetric label="Pump Score" value={signal.scores ? `${signal.scores.pumpScore}` : undefined} />
             <SignalMetric label="RSI" value={signal.metrics.rsi?.toFixed(1)} />
             <SignalMetric label="近20K漲跌" value={signal.metrics.priceChangePct != null ? `${signal.metrics.priceChangePct.toFixed(2)}%` : undefined} />
             <SignalMetric label="量能倍率" value={signal.metrics.volumeRatio != null ? `${signal.metrics.volumeRatio.toFixed(2)}x` : undefined} />
+            <SignalMetric label="OI四象限" value={signal.metrics.oiPhase} />
             <SignalMetric label="OI變化" value={signal.metrics.oiChangePct != null ? `${signal.metrics.oiChangePct.toFixed(2)}%` : undefined} />
             <SignalMetric label="多空比" value={signal.metrics.longShortRatio?.toFixed(2)} />
+            <SignalMetric label="多週期一致" value={signal.metrics.multiAgree != null ? `${Math.round(signal.metrics.multiAgree * 100)}%` : undefined} />
           </div>
 
+          {signal.timeframes && <TimeframeConsensus timeframes={signal.timeframes} />}
+          {signal.warnings?.length > 0 && <WarningBox warnings={signal.warnings} />}
           {plan && <PositionPlanCard plan={plan} />}
           <div className="mt-4 grid md:grid-cols-2 gap-3">
             <div className="rounded-md bg-background/40 border border-border p-3">
@@ -164,6 +206,41 @@ function SignalCard({ symbol, interval }: { symbol: string; interval: Interval }
   );
 }
 
+
+
+function TimeframeConsensus({ timeframes }: { timeframes: NonNullable<TradingSignal["timeframes"]> }) {
+  return (
+    <div className="mt-4 rounded-lg border border-border bg-background/40 p-3">
+      <div className="text-xs font-medium text-foreground mb-2">多週期共振</div>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+        {timeframes.map((tf) => {
+          const tone = tf.direction === "LONG" ? "text-bull" : tf.direction === "SHORT" ? "text-bear" : "text-muted-foreground";
+          return (
+            <div key={tf.interval} className="rounded-md border border-border bg-card/40 px-3 py-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">{tf.interval}</span>
+                <span className={`font-medium ${tone}`}>{tf.direction === "LONG" ? "多" : tf.direction === "SHORT" ? "空" : "中性"}</span>
+              </div>
+              <div className="mt-1 text-foreground tabular-nums">Score {tf.score}</div>
+              <div className="text-muted-foreground tabular-nums">RSI {tf.rsi?.toFixed(1) ?? "—"} · Vol {tf.volumeRatio?.toFixed(2) ?? "—"}x</div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function WarningBox({ warnings }: { warnings: string[] }) {
+  return (
+    <div className="mt-4 rounded-lg border border-primary/30 bg-primary/5 p-3">
+      <div className="text-xs font-medium text-foreground mb-2">降級 / 風險警示</div>
+      <ul className="space-y-1 text-xs text-muted-foreground list-disc pl-4">
+        {warnings.slice(0, 5).map((w) => <li key={w}>{w}</li>)}
+      </ul>
+    </div>
+  );
+}
 
 function PositionPlanCard({ plan }: { plan: PositionPlan }) {
   const isLong = plan.direction === "LONG";
@@ -330,8 +407,24 @@ function PriceHeader({ symbol }: { symbol: string }) {
   );
 }
 
+function intervalToMs(interval: string) {
+  const m = interval.match(/^(\d+)([mhd])$/);
+  if (!m) return 60 * 1000;
+  const n = Number(m[1]);
+  const unit = m[2];
+  if (unit === "m") return n * 60 * 1000;
+  if (unit === "h") return n * 60 * 60 * 1000;
+  return n * 24 * 60 * 60 * 1000;
+}
+
+function alignToCandleTime(ts: number, interval: string): UTCTimestamp {
+  const ms = intervalToMs(interval);
+  return Math.floor(Math.floor(ts / ms) * ms / 1000) as UTCTimestamp;
+}
+
 function KlineChart({ symbol, interval }: { symbol: string; interval: Interval }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [summary, setSummary] = useState<BacktestSummary | null>(null);
   useEffect(() => {
     if (!ref.current) return;
     const chart: IChartApi = createChart(ref.current, {
@@ -350,14 +443,49 @@ function KlineChart({ symbol, interval }: { symbol: string; interval: Interval }
       priceFormat: { type: "volume" }, priceScaleId: "",
     });
     vol.priceScale().applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
+    const markerApi = createSeriesMarkers(candles, [] as any);
 
     let alive = true;
     let ws: WebSocket | null = null;
+    let markerTimer: ReturnType<typeof window.setInterval> | undefined;
     (async () => {
       const ks: Kline[] = await getKlines(symbol, interval, 500);
       if (!alive) return;
       candles.setData(ks.map((k) => ({ time: (k.openTime / 1000) as UTCTimestamp, open: k.open, high: k.high, low: k.low, close: k.close })));
       vol.setData(ks.map((k) => ({ time: (k.openTime / 1000) as UTCTimestamp, value: k.volume, color: k.close >= k.open ? "rgba(34,197,94,0.5)" : "rgba(239,68,68,0.5)" })));
+      const historicalSignals = generateHistoricalSignals(ks, interval);
+      setSummary(summarizeHistoricalSignals(historicalSignals));
+
+      const applyMarkers = () => {
+        const firstTime = ks[0]?.openTime ?? 0;
+        const lastTime = (ks[ks.length - 1]?.openTime ?? Date.now()) + intervalToMs(interval);
+        const records = getSignals()
+          .filter((r) => r.symbol === symbol && r.interval === interval)
+          .filter((r) => r.time >= firstTime && r.time <= lastTime);
+
+        const historicalMarkers = historicalSignals.slice(-160).map((r) => ({
+          time: (r.signalTime / 1000) as UTCTimestamp,
+          position: r.side === "BUY" ? "belowBar" : "aboveBar",
+          color: r.side === "BUY" ? "#22c55e" : "#ef4444",
+          shape: r.side === "BUY" ? "arrowUp" : "arrowDown",
+          text: `${r.side} ${r.grade} ${Math.round(r.signalStrength)}`,
+        }));
+
+        const liveMarkers = records.slice(0, 80).map((r) => ({
+          time: alignToCandleTime(r.time, interval),
+          position: r.side === "BUY" ? "belowBar" : "aboveBar",
+          color: r.side === "BUY" ? "#86efac" : "#fca5a5",
+          shape: r.side === "BUY" ? "arrowUp" : "arrowDown",
+          text: `LIVE ${r.side} ${Math.round(r.signalStrength)}`,
+        }));
+
+        const markers = [...historicalMarkers, ...liveMarkers]
+          .sort((a, b) => Number(a.time) - Number(b.time));
+
+        markerApi.setMarkers(markers as any);
+      };
+      applyMarkers();
+      markerTimer = window.setInterval(applyMarkers, 15000);
 
       ws = new WebSocket(`wss://fstream.binance.com/ws/${symbol.toLowerCase()}@kline_${interval}`);
       ws.onmessage = (m) => {
@@ -368,9 +496,24 @@ function KlineChart({ symbol, interval }: { symbol: string; interval: Interval }
       };
     })().catch(() => {});
 
-    return () => { alive = false; ws?.close(); chart.remove(); };
+    return () => { alive = false; if (markerTimer) window.clearInterval(markerTimer); ws?.close(); chart.remove(); };
   }, [symbol, interval]);
-  return <div ref={ref} className="w-full h-[400px]" />;
+  return (
+    <div>
+      <div ref={ref} className="w-full h-[400px]" />
+      <div className="mt-3 grid grid-cols-2 md:grid-cols-6 gap-2 text-xs">
+        <SignalMetric label="歷史訊號" value={summary ? `${summary.total}` : "—"} />
+        <SignalMetric label="BUY / SELL" value={summary ? `${summary.buy} / ${summary.sell}` : "—"} />
+        <SignalMetric label="TP達成率" value={summary ? `${summary.tp1Rate.toFixed(0)}%` : "—"} />
+        <SignalMetric label="SL觸發率" value={summary ? `${summary.slRate.toFixed(0)}%` : "—"} />
+        <SignalMetric label="平均順向幅度" value={summary ? `${summary.avgReturn.toFixed(2)}%` : "—"} />
+        <SignalMetric label="最近訊號" value={summary?.lastSignal ? `${summary.lastSignal.side} ${summary.lastSignal.grade}` : "—"} />
+      </div>
+      <p className="mt-2 text-[11px] text-muted-foreground leading-relaxed">
+        圖上的 BUY/SELL 是「歷史回測標記」：只使用該根 K 線以前的價格與量能計算，模擬當時訊號出現後下一根開盤可考慮進場。LIVE 標記則是你實際瀏覽時系統自動/手動記錄的即時訊號，可到 Strategy Lab 查看後續 15m/1h/4h/24h 結果。
+      </p>
+    </div>
+  );
 }
 
 function FundingCard({ symbol }: { symbol: string }) {

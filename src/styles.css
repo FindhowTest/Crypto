@@ -67,3 +67,31 @@
   html, body { background-color: var(--color-background); color: var(--color-foreground); }
   body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; font-feature-settings: "tnum"; }
 }
+
+@layer base {
+  html {
+    min-height: 100%;
+    background-color: var(--color-background);
+  }
+
+  body {
+    min-height: 100%;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+    overscroll-behavior-y: none;
+  }
+
+  button, a, input {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+@layer utilities {
+  .safe-header {
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
