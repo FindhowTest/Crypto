@@ -10,6 +10,7 @@ import {
   refreshSignalOutcomes,
   type SignalRecord,
 } from "@/lib/signalHistory";
+import { TIMEZONE_OPTIONS, getSelectedTimezone, setSelectedTimezone } from "@/lib/timezone";
 
 export const Route = createFileRoute("/strategy-lab")({
   head: () => ({
@@ -28,6 +29,12 @@ function StrategyLab() {
   const [horizon, setHorizon] = useState<HorizonKey>("h1");
   const [symbolFilter, setSymbolFilter] = useState("");
   const [lastRefresh, setLastRefresh] = useState<number | null>(null);
+  const [timezone, setTimezoneState] = useState(() => getSelectedTimezone());
+
+  const changeTimezone = (tz: string) => {
+    setTimezoneState(tz);
+    setSelectedTimezone(tz);
+  };
 
   const reload = async () => {
     try {
@@ -78,7 +85,15 @@ function StrategyLab() {
           <Link to="/" className="text-sm text-muted-foreground hover:text-foreground">← 返回</Link>
           <h1 className="text-base font-semibold tracking-tight">Strategy Lab</h1>
           <span className="text-xs text-muted-foreground">訊號準確度驗證</span>
-          <button onClick={reload} className="ml-auto rounded-md border border-border bg-secondary px-3 py-1.5 text-xs hover:bg-accent">
+          <select
+            value={timezone}
+            onChange={(e) => changeTimezone(e.target.value)}
+            className="ml-auto rounded-md bg-input/60 border border-border px-2 py-1.5 text-xs text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            title="訊號顯示時區"
+          >
+            {TIMEZONE_OPTIONS.map((tz) => <option key={tz.value} value={tz.value}>{tz.label}</option>)}
+          </select>
+          <button onClick={reload} className="rounded-md border border-border bg-secondary px-3 py-1.5 text-xs hover:bg-accent">
             重新驗證
           </button>
         </div>
@@ -95,7 +110,7 @@ function StrategyLab() {
             </div>
             <div className="text-xs text-muted-foreground text-right">
               <div>紀錄數：{records.length}</div>
-              <div>最後刷新：{lastRefresh ? formatSignalTime(lastRefresh) : "—"}</div>
+              <div>最後刷新：{lastRefresh ? formatSignalTime(lastRefresh, timezone) : "—"}</div>
             </div>
           </div>
 
@@ -166,7 +181,7 @@ function StrategyLab() {
             </div>
           ) : (
             <div className="divide-y divide-border max-h-[70vh] overflow-auto">
-              {filtered.slice(0, 250).map((r) => <SignalRow key={r.id} record={r} horizon={horizon} />)}
+              {filtered.slice(0, 250).map((r) => <SignalRow key={r.id} record={r} horizon={horizon} timezone={timezone} />)}
             </div>
           )}
         </section>
@@ -185,7 +200,7 @@ function StatCard({ label, value, tone }: { label: string; value: string; tone?:
   );
 }
 
-function SignalRow({ record, horizon }: { record: SignalRecord; horizon: HorizonKey }) {
+function SignalRow({ record, horizon, timezone }: { record: SignalRecord; horizon: HorizonKey; timezone: string }) {
   const outcome = record.outcomes[horizon];
   const sideTone = record.side === "BUY" ? "text-bull" : "text-bear";
   const retTone = outcome?.returnPct == null ? "text-muted-foreground" : outcome.returnPct >= 0 ? "text-bull" : "text-bear";
@@ -194,12 +209,12 @@ function SignalRow({ record, horizon }: { record: SignalRecord; horizon: Horizon
       <div className="grid md:grid-cols-[1.2fr_0.7fr_0.8fr_0.9fr_0.8fr_0.8fr] gap-2 items-center text-sm">
         <div>
           <div className="font-medium text-foreground">{record.symbol}</div>
-          <div className="text-xs text-muted-foreground">{formatSignalTime(record.time)} · {record.interval}</div>
+          <div className="text-xs text-muted-foreground">{formatSignalTime(record.time, timezone)} · {record.interval}</div>
         </div>
         <div className={`font-semibold ${sideTone}`}>{record.side}</div>
         <div className="tabular-nums">Entry {fmtPrice(record.entryPrice)}</div>
         <div className="text-xs text-muted-foreground">S {record.signalStrength} · R {record.riskScore}</div>
-        <div className="text-xs text-muted-foreground">{record.status}</div>
+        <div className="text-xs text-muted-foreground">{record.status}{record.source === "DASHBOARD_LIVE" ? " · LIVE" : ""}</div>
         <div className={`text-right tabular-nums ${retTone}`}>
           {outcome?.returnPct == null ? "未到驗證時間" : `${outcome.returnPct >= 0 ? "+" : ""}${outcome.returnPct.toFixed(2)}%`}
         </div>

@@ -2,6 +2,8 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { getAll24h, getAllPremium, fmtNum, fmtPrice, type Ticker24h, type Premium } from "@/lib/binance";
 import { simpleTickerSignal } from "@/lib/signal";
+import { autoRecordLiveTickerSignal } from "@/lib/signalHistory";
+import { TIMEZONE_OPTIONS, formatSignalDateTime, formatSignalTimeOnly, getSelectedTimezone, setSelectedTimezone } from "@/lib/timezone";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -23,6 +25,12 @@ function Index() {
   const [q, setQ] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("quoteVolume");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const [timezone, setTimezoneState] = useState(() => getSelectedTimezone());
+
+  const changeTimezone = (tz: string) => {
+    setTimezoneState(tz);
+    setSelectedTimezone(tz);
+  };
 
   useEffect(() => {
     let alive = true;
@@ -85,12 +93,20 @@ function Index() {
             <Link to="/stocks/aapl" className="hover:text-foreground" activeProps={{ className: "text-foreground" }}>AAPL</Link>
             <Link to="/strategy-lab" className="hover:text-foreground" activeProps={{ className: "text-foreground" }}>Strategy Lab</Link>
           </nav>
-          <div className="ml-auto w-full max-w-xs">
+          <div className="ml-auto flex items-center gap-2">
+            <select
+              value={timezone}
+              onChange={(e) => changeTimezone(e.target.value)}
+              className="hidden sm:block rounded-md bg-input/60 border border-border px-2 py-1.5 text-xs text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+              title="訊號顯示時區"
+            >
+              {TIMEZONE_OPTIONS.map((tz) => <option key={tz.value} value={tz.value}>{tz.label}</option>)}
+            </select>
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="搜尋 BTC, ETH..."
-              className="w-full px-3 py-1.5 rounded-md bg-input/60 border border-border text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              className="w-full max-w-xs px-3 py-1.5 rounded-md bg-input/60 border border-border text-sm focus:outline-none focus:ring-2 focus:ring-ring"
             />
           </div>
         </div>
@@ -99,8 +115,9 @@ function Index() {
       <main className="max-w-7xl mx-auto px-4 py-4">
         {err && <div className="text-bear text-sm mb-3">載入失敗: {err}</div>}
         <div className="text-xs text-muted-foreground mb-2">
-          USDT-M 永續合約 · {filtered.length} 個 · 每 5 秒更新
+          USDT-M 永續合約 · {filtered.length} 個 · 每 5 秒掃描 · 訊號時區：{timezone}
         </div>
+        <LiveSignalBoard rows={rows} timezone={timezone} />
         <BigMoneyRadar rows={rows} />
         <StrongSignalBoard rows={rows} />
         <div className="rounded-lg border border-border overflow-hidden bg-card mt-4">
@@ -149,6 +166,91 @@ function Index() {
   );
 }
 
+
+
+function LiveSignalBoard({ rows, timezone }: { rows: Row[]; timezone: string }) {
+  const now = Date.now();
+  const items = useMemo(() => {
+    return rows
+      .map((r) => {
+        const sig = simpleTickerSignal(r.priceChangePercent, r.funding, r.quoteVolume);
+        const strength = sig.scores?.signalStrength ?? sig.confidence ?? 0;
+        const risk = sig.scores?.riskScore ?? 50;
+        const price = parseFloat(r.lastPrice);
+        const side = sig.side === "LONG" ? "BUY" : sig.side === "SHORT" ? "SELL" : "WAIT";
+        const grade = sig.grade;
+        const qualified = side !== "WAIT" && strength >= 68 && risk <= 82 && Number.isFinite(price);
+        return { r, sig, strength, risk, price, side, grade, qualified };
+      })
+      .filter((x) => x.qualified)
+      .sort((a, b) => b.strength - a.strength || a.risk - b.risk)
+      .slice(0, 12);
+  }, [rows]);
+
+  useEffect(() => {
+    if (items.length === 0) return;
+    for (const item of items.slice(0, 8)) {
+      autoRecordLiveTickerSignal({
+        symbol: item.r.symbol,
+        interval: "LIVE",
+        price: item.price,
+        signal: item.sig,
+        time: Date.now(),
+      });
+    }
+  }, [items.map((x) => `${x.r.symbol}:${x.side}:${Math.floor(x.strength)}:${Math.floor(x.price)}`).join("|")]);
+
+  return (
+    <section className="rounded-lg border border-primary/30 bg-primary/5 p-3 mb-4">
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
+        <div>
+          <h2 className="text-sm font-medium">⚡ LIVE 即時訊號榜</h2>
+          <p className="text-xs text-muted-foreground mt-1">
+            主表每 5 秒掃描全部 USDT-M 合約；符合 Signal Strength ≥ 68、Risk ≤ 82 才出現，並自動存入 Strategy Lab，之後會變成歷史驗證依據。
+          </p>
+        </div>
+        <div className="text-right text-xs text-muted-foreground">
+          <div>目前時區：{timezone}</div>
+          <div>最後掃描：{formatSignalTimeOnly(now, timezone)}</div>
+        </div>
+      </div>
+      {items.length === 0 ? (
+        <div className="rounded-md border border-border bg-background/40 px-3 py-3 text-xs text-muted-foreground text-center">
+          目前沒有符合條件的即時強訊號。沒有訊號時不要硬做，等 A/B 級訊號出現。
+        </div>
+      ) : (
+        <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-2 text-xs">
+          {items.map((x) => {
+            const isBuy = x.side === "BUY";
+            const tone = isBuy ? "text-bull" : "text-bear";
+            const tp1 = isBuy ? x.price * 1.025 : x.price * 0.975;
+            const sl = isBuy ? x.price * 0.975 : x.price * 1.025;
+            return (
+              <Link key={`${x.r.symbol}-${x.side}`} to="/symbol/$symbol" params={{ symbol: x.r.symbol }} className="rounded-md border border-border bg-background/60 p-3 hover:bg-accent/30 transition-colors">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-foreground">{x.r.symbol}</div>
+                    <div className={`mt-1 font-semibold ${tone}`}>{x.side} {x.grade} · 即時可觀察</div>
+                  </div>
+                  <div className="text-right tabular-nums">
+                    <div className={`text-lg font-semibold ${tone}`}>{Math.round(x.strength)}</div>
+                    <div className="text-muted-foreground">Risk {Math.round(x.risk)}</div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2 mt-3 text-muted-foreground">
+                  <div>Entry <span className="text-foreground tabular-nums">{fmtPrice(x.price)}</span></div>
+                  <div>TP1 <span className="text-foreground tabular-nums">{fmtPrice(tp1)}</span></div>
+                  <div>SL <span className="text-foreground tabular-nums">{fmtPrice(sl)}</span></div>
+                </div>
+                <div className="mt-2 text-muted-foreground">出現時間 {formatSignalDateTime(now, timezone)} · 後續自動進 Strategy Lab 驗證</div>
+              </Link>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
 
 
 function StrongSignalBoard({ rows }: { rows: Row[] }) {

@@ -1,5 +1,6 @@
 import type { TradingSignal } from "./signal";
 import type { PositionPlan } from "./position";
+import { formatSignalDateTime } from "./timezone";
 
 export type StoredSignalSide = "BUY" | "SELL";
 export type SignalOutcomeStatus = "OPEN" | "TP1" | "TP2" | "TP3" | "SL" | "EXPIRED";
@@ -32,6 +33,7 @@ export interface SignalRecord {
   status: SignalOutcomeStatus;
   reasons: string[];
   warnings: string[];
+  source?: "DETAIL" | "DASHBOARD_LIVE" | "MANUAL";
   outcomes: {
     m15?: SignalOutcome;
     h1?: SignalOutcome;
@@ -51,7 +53,7 @@ export interface SignalStats {
   slRate: number;
 }
 
-const KEY = "crypto_hunter_signal_history_v6";
+const KEY = "crypto_hunter_signal_history_v8";
 const MAX = 1500;
 
 const horizons = [
@@ -137,6 +139,7 @@ export function makeSignalRecord(args: {
     tp3: safeNumber(plan?.takeProfit3),
     sl: safeNumber(plan?.stopLoss),
     status: "OPEN",
+    source: "DETAIL",
     reasons: signal.reasons?.slice(0, 6) ?? [],
     warnings: signal.warnings?.slice(0, 6) ?? [],
     outcomes: {},
@@ -165,6 +168,66 @@ export function autoRecordStrongSignal(args: {
   const record = makeSignalRecord(args);
   if (!record) return { saved: false as const, reason: "invalid" as const };
   return upsertSignal(record, { dedupeMinutes: 15 });
+}
+
+
+export function makeLiveTickerSignalRecord(args: {
+  symbol: string;
+  interval?: string;
+  price: number;
+  signal: TradingSignal;
+  time?: number;
+}): SignalRecord | null {
+  const { symbol, signal } = args;
+  const price = safeNumber(args.price);
+  if (!price || (signal.side !== "LONG" && signal.side !== "SHORT")) return null;
+  const now = args.time ?? Date.now();
+  const side: StoredSignalSide = signal.side === "LONG" ? "BUY" : "SELL";
+  const strength = signal.scores?.signalStrength ?? signal.confidence ?? 0;
+  const risk = signal.scores?.riskScore ?? 0;
+  const slPct = risk >= 70 ? 0.018 : 0.025;
+  const tp1Pct = strength >= 82 ? 0.035 : 0.025;
+  const tp2Pct = strength >= 82 ? 0.06 : 0.045;
+  const tp3Pct = strength >= 82 ? 0.095 : 0.07;
+  return {
+    id: `${symbol}-${side}-LIVE-${Math.floor(now / 60000)}-${Math.random().toString(36).slice(2, 8)}`,
+    symbol,
+    side,
+    time: now,
+    interval: args.interval ?? "LIVE",
+    entryPrice: price,
+    signalStrength: strength,
+    confidence: signal.confidence ?? strength,
+    grade: signal.grade,
+    longScore: signal.scores?.longScore ?? 0,
+    shortScore: signal.scores?.shortScore ?? 0,
+    riskScore: signal.scores?.riskScore ?? 0,
+    pumpScore: signal.scores?.pumpScore ?? 0,
+    tp1: side === "BUY" ? price * (1 + tp1Pct) : price * (1 - tp1Pct),
+    tp2: side === "BUY" ? price * (1 + tp2Pct) : price * (1 - tp2Pct),
+    tp3: side === "BUY" ? price * (1 + tp3Pct) : price * (1 - tp3Pct),
+    sl: side === "BUY" ? price * (1 - slPct) : price * (1 + slPct),
+    status: "OPEN",
+    source: "DASHBOARD_LIVE",
+    reasons: ["主表 LIVE 掃描符合條件", ...(signal.reasons?.slice(0, 5) ?? [])],
+    warnings: signal.warnings?.slice(0, 6) ?? [],
+    outcomes: {},
+  };
+}
+
+export function autoRecordLiveTickerSignal(args: {
+  symbol: string;
+  interval?: string;
+  price: number;
+  signal: TradingSignal;
+  time?: number;
+}) {
+  const strength = args.signal.scores?.signalStrength ?? args.signal.confidence ?? 0;
+  const risk = args.signal.scores?.riskScore ?? 100;
+  if (args.signal.side === "NEUTRAL" || strength < 68 || risk > 82) return { saved: false as const, reason: "not-qualified" as const };
+  const record = makeLiveTickerSignalRecord(args);
+  if (!record) return { saved: false as const, reason: "invalid" as const };
+  return upsertSignal(record, { dedupeMinutes: 10 });
 }
 
 export function refreshSignalOutcomes(priceBySymbol: Record<string, number>) {
@@ -222,18 +285,8 @@ export function calcStats(records: SignalRecord[], horizon: keyof SignalRecord["
   };
 }
 
-export function formatSignalTime(ts: number) {
-  try {
-    return new Intl.DateTimeFormat("zh-TW", {
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }).format(ts);
-  } catch {
-    return new Date(ts).toLocaleString();
-  }
+export function formatSignalTime(ts: number, timezone?: string) {
+  return formatSignalDateTime(ts, timezone);
 }
 
 export function getHorizonLabels() {

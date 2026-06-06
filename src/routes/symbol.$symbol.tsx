@@ -152,7 +152,7 @@ function SignalCard({ symbol, interval }: { symbol: string; interval: Interval }
     <section className={`rounded-lg border p-4 ${tone}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <div className="text-xs text-muted-foreground mb-1">AI v5 多因子訊號 · 多週期/OI/量能 · 每 30 秒更新</div>
+          <div className="text-xs text-muted-foreground mb-1">LIVE 多因子訊號 · 多週期/OI/量能 · 每 30 秒更新並符合條件自動記錄</div>
           <h2 className="text-xl font-semibold tracking-tight text-foreground">{signal ? signal.title : "訊號計算中…"}</h2>
           <p className="text-sm mt-1 text-muted-foreground">{err ? `訊號載入失敗：${err}` : signal?.summary ?? "正在讀取 K 線、OI、Funding、多空比。"}</p>
         </div>
@@ -460,7 +460,7 @@ function KlineChart({ symbol, interval }: { symbol: string; interval: Interval }
         const firstTime = ks[0]?.openTime ?? 0;
         const lastTime = (ks[ks.length - 1]?.openTime ?? Date.now()) + intervalToMs(interval);
         const records = getSignals()
-          .filter((r) => r.symbol === symbol && r.interval === interval)
+          .filter((r) => r.symbol === symbol && (r.interval === interval || r.interval === "LIVE"))
           .filter((r) => r.time >= firstTime && r.time <= lastTime);
 
         const historicalMarkers = historicalSignals.slice(-160).map((r) => ({
