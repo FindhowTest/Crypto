@@ -373,14 +373,14 @@ function PumpRadar({ rows, timezone }: { rows: Row[]; timezone: string }) {
         const quoteVol = parseFloat(r.quoteVolume);
         return { r, sig, pumpScore, risk, price, change, quoteVol };
       })
-      .filter((x) => x.pumpScore >= 55)
+      .filter((x) => x.pumpScore >= 45)
       .sort((a, b) => b.pumpScore - a.pumpScore || a.risk - b.risk || b.change - a.change)
       .slice(0, 12);
   }, [rows]);
 
   useEffect(() => {
     for (const item of items.slice(0, 6)) {
-      if (item.pumpScore < 68 || item.risk > 82 || item.sig.side !== "LONG") continue;
+      if (item.pumpScore < 58 || item.risk > 86 || item.sig.side !== "LONG") continue;
       autoRecordLiveTickerSignal({
         symbol: item.r.symbol,
         interval: "PUMP-LIVE",
@@ -397,7 +397,7 @@ function PumpRadar({ rows, timezone }: { rows: Row[]; timezone: string }) {
         <div>
           <h2 className="text-sm font-medium">🚀 Pump Radar｜全市場垃圾幣起飛預測</h2>
           <p className="text-xs text-muted-foreground mt-1">
-            全掃 Binance USDT 永續，依 24h 漲幅、區間突破位置、成交額階段、Funding 擁擠度計算 Pump Score；適合找尚未進熱門榜的小幣異常。
+            全掃 Binance USDT 永續。測試版 Pump Radar 已放寬：Pump Score ≥ 45 即顯示觀察，≥58 會自動記錄；適合提早看到尚未完全突破的小幣異常。
           </p>
         </div>
         <div className="text-right text-xs text-muted-foreground">
@@ -412,16 +412,16 @@ function PumpRadar({ rows, timezone }: { rows: Row[]; timezone: string }) {
       ) : (
         <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-2 text-xs">
           {items.map((x) => {
-            const qualified = x.pumpScore >= 68 && x.risk <= 82;
+            const qualified = x.pumpScore >= 58 && x.risk <= 86;
             const tone = qualified ? "text-bull" : "text-muted-foreground";
-            const tp1 = x.price * (x.pumpScore >= 84 ? 1.055 : 1.035);
-            const sl = x.price * (x.risk >= 70 ? 0.982 : 0.972);
+            const tp1 = x.price * (x.pumpScore >= 78 ? 1.055 : 1.028);
+            const sl = x.price * (x.risk >= 74 ? 0.984 : 0.974);
             return (
               <Link key={x.r.symbol} to="/symbol/$symbol" params={{ symbol: x.r.symbol }} className="rounded-md border border-border bg-background/60 p-3 hover:bg-accent/30 transition-colors">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="font-semibold text-foreground">{x.r.symbol}</div>
-                    <div className={`mt-1 font-semibold ${tone}`}>{qualified ? `${x.sig.grade}級起飛觀察` : "起飛候選"}</div>
+                    <div className={`mt-1 font-semibold ${tone}`}>{qualified ? `${x.sig.grade}級早期觀察` : "早期候選"}</div>
                     <div className="mt-1 text-muted-foreground">24h {x.change >= 0 ? "+" : ""}{x.change.toFixed(2)}% · 成交額 ${fmtNum(x.quoteVol)}</div>
                   </div>
                   <div className="text-right tabular-nums">

@@ -472,14 +472,15 @@ export function pumpRadarSignal(args: {
           : quoteVol >= 1_000_000
             ? 58
             : 18;
-  const trendScore = change > 0 ? clamp(change * 3.2, 0, 70) : change > -2 ? 8 : 0;
-  const breakoutScore = rangePos >= 90 ? 34 : rangePos >= 82 ? 26 : rangePos >= 72 ? 14 : 0;
+  const trendScore = change > 0 ? clamp(change * 2.5, 0, 55) : change > -3 ? 10 : 0;
+  const breakoutScore = rangePos >= 88 ? 30 : rangePos >= 78 ? 22 : rangePos >= 65 ? 12 : rangePos >= 55 ? 6 : 0;
   const fundingPenalty =
-    fundingPct > 0.08 ? 28 : fundingPct > 0.045 ? 14 : fundingPct < -0.04 ? -6 : 0;
+    fundingPct > 0.10 ? 26 : fundingPct > 0.06 ? 13 : fundingPct < -0.04 ? -6 : 0;
   const rugRisk = quoteVol < 1_000_000 ? 28 : quoteVol < 5_000_000 ? 18 : change > 35 ? 26 : 0;
-  const pumpScore = Math.round(
-    clamp(volumeBucketScore * 0.42 + trendScore + breakoutScore - fundingPenalty - rugRisk, 0, 100),
-  );
+  const earlyBase = volumeBucketScore * 0.45 + trendScore + breakoutScore - fundingPenalty - rugRisk;
+  const earlyBonus =
+    quoteVol >= 1_000_000 && quoteVol <= 80_000_000 && change > -1.5 && rangePos >= 55 ? 8 : 0;
+  const pumpScore = Math.round(clamp(earlyBase + earlyBonus, 0, 100));
   const riskScore = Math.round(
     clamp(
       30 +
@@ -491,20 +492,20 @@ export function pumpRadarSignal(args: {
       100,
     ),
   );
-  const side: SignalSide = pumpScore >= 68 && riskScore <= 82 ? "LONG" : "NEUTRAL";
+  const side: SignalSide = pumpScore >= 58 && riskScore <= 86 ? "LONG" : "NEUTRAL";
   const grade: SignalGrade =
     side === "NEUTRAL"
       ? "WAIT"
-      : pumpScore >= 90 && riskScore <= 60
+      : pumpScore >= 88 && riskScore <= 64
         ? "A+"
-        : pumpScore >= 84 && riskScore <= 70
+        : pumpScore >= 78 && riskScore <= 76
           ? "A"
-          : pumpScore >= 74
+          : pumpScore >= 66
             ? "B"
             : "C";
   const reasons = [
     `Pump Score ${pumpScore}：以全市場 USDT 永續的漲幅、24h 區間位置、成交額與 Funding 綜合評分。`,
-    `24h 區間位置 ${rangePos.toFixed(0)}%，越接近高位越像突破啟動。`,
+    `24h 區間位置 ${rangePos.toFixed(0)}%，55% 以上即列早期觀察，越接近高位越像突破啟動。`,
     `24h 成交額 ${quoteVol.toLocaleString(undefined, { maximumFractionDigits: 0 })} USDT。`,
   ];
   const warnings: string[] = [];
@@ -518,10 +519,10 @@ export function pumpRadarSignal(args: {
     grade,
     score: pumpScore,
     confidence: Math.round(clamp(pumpScore - Math.max(0, riskScore - 70) * 0.35, 10, 95)),
-    title: side === "LONG" ? `${grade}級妖幣起飛觀察` : "Pump 觀望",
+    title: side === "LONG" ? `${grade}級早期起飛觀察` : "Pump 觀望",
     summary:
       side === "LONG"
-        ? "具備垃圾幣/小幣短線啟動條件，但不是保證起飛；請搭配明細頁與停損。"
+        ? "具備早期異常條件，尚未必然突破；適合放入觀察清單，等待明細頁與結構確認。"
         : "起飛條件不足或風險過高。",
     reasons,
     warnings,
