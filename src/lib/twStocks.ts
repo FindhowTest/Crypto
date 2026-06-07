@@ -323,3 +323,65 @@ export function twFmtMoney(value: number) {
   if (Math.abs(value) >= 10_000) return `${(value / 10_000).toFixed(0)}萬`;
   return value.toFixed(0);
 }
+
+export type TwDailyCandle = {
+  date: string;
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  tradeValue: number;
+  transactions: number;
+  change: number;
+};
+
+export async function fetchTwStockHistory(stockNo: string, market: "上市" | "上櫃" = "上市", months = 18): Promise<TwDailyCandle[]> {
+  const qs = new URLSearchParams({ stockNo, market, months: String(months) });
+  const res = await fetch(`/api/twse/stock-history?${qs.toString()}`);
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`日K資料載入失敗 ${res.status}: ${text.slice(0, 160)}`);
+  }
+  const json = await res.json();
+  const candles = Array.isArray(json?.candles) ? json.candles : [];
+  return candles
+    .map((x: any) => ({
+      date: String(x.date),
+      time: Number(x.time),
+      open: Number(x.open),
+      high: Number(x.high),
+      low: Number(x.low),
+      close: Number(x.close),
+      volume: Number(x.volume),
+      tradeValue: Number(x.tradeValue),
+      transactions: Number(x.transactions),
+      change: Number(x.change),
+    }))
+    .filter((x: TwDailyCandle) => x.time > 0 && x.close > 0)
+    .sort((a: TwDailyCandle, b: TwDailyCandle) => a.time - b.time);
+}
+
+export function calcSma(candles: TwDailyCandle[], period: number) {
+  const out: Array<{ time: number; value: number }> = [];
+  for (let i = period - 1; i < candles.length; i += 1) {
+    const slice = candles.slice(i - period + 1, i + 1);
+    const value = slice.reduce((s, x) => s + x.close, 0) / period;
+    out.push({ time: candles[i].time, value });
+  }
+  return out;
+}
+
+export function calcTwDailySummary(candles: TwDailyCandle[]) {
+  const last = candles.at(-1);
+  const prev = candles.at(-2);
+  const avgVol20 = candles.slice(-21, -1).reduce((s, x) => s + x.volume, 0) / Math.max(1, Math.min(20, candles.length - 1));
+  const high20 = Math.max(...candles.slice(-21, -1).map((x) => x.high), 0);
+  const low20 = Math.min(...candles.slice(-21, -1).map((x) => x.low).filter((x) => x > 0));
+  const changePct = last && prev ? ((last.close - prev.close) / prev.close) * 100 : 0;
+  const volumeRatio = last && avgVol20 > 0 ? last.volume / avgVol20 : 1;
+  const breakout = last && high20 > 0 ? last.close > high20 : false;
+  const breakdown = last && low20 > 0 ? last.close < low20 : false;
+  return { last, prev, changePct, volumeRatio, high20, low20, breakout, breakdown };
+}
