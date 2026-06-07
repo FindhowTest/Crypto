@@ -95,3 +95,40 @@
     padding-bottom: env(safe-area-inset-bottom);
   }
 }
+
+@layer utilities {
+  .market-marquee {
+    position: relative;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .market-marquee-track {
+    display: inline-flex;
+    align-items: center;
+    gap: 1rem;
+    min-width: max-content;
+    padding: 0.55rem 0;
+    animation: market-marquee-scroll 42s linear infinite;
+  }
+
+  .market-marquee:hover .market-marquee-track {
+    animation-play-state: paused;
+  }
+
+  .market-marquee-item {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 999px;
+    border: 1px solid color-mix(in oklch, var(--color-border) 70%, transparent);
+    background: color-mix(in oklch, var(--color-background) 58%, transparent);
+    padding: 0.25rem 0.65rem;
+    font-size: 0.75rem;
+    color: var(--color-foreground);
+  }
+}
+
+@keyframes market-marquee-scroll {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
