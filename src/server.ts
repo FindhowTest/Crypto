@@ -15,6 +15,62 @@ const TW_PROXY_TARGETS: Record<string, string> = {
   "/api/twse/institutions": "https://openapi.twse.com.tw/v1/exchangeReport/TWT38U",
 };
 
+
+function twseMonthDate(date: Date): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, "0");
+  return `${y}${m}01`;
+}
+
+function normalizeTwseStockDayPayload(payload: any) {
+  const fields = Array.isArray(payload?.fields) ? payload.fields : [];
+  const data = Array.isArray(payload?.data) ? payload.data : [];
+  return data.map((item: unknown[]) => {
+    const rec: Record<string, unknown> = {};
+    fields.forEach((field: string, i: number) => (rec[field] = item[i]));
+    return rec;
+  });
+}
+
+async function handleTwHistoryProxy(request: Request): Promise<Response | undefined> {
+  const url = new URL(request.url);
+  if (url.pathname !== "/api/twse/stock-history") return undefined;
+
+  if (request.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "GET, OPTIONS",
+        "access-control-allow-headers": "content-type",
+        "access-control-max-age": "86400",
+      },
+    });
+  }
+
+  const stockNo = (url.searchParams.get("stockNo") ?? "").trim();
+  const months = Math.max(1, Math.min(24, Number(url.searchParams.get("months") ?? 12) || 12));
+  if (!/^\d{4}$/.test(stockNo)) return jsonResponse({ error: "Invalid stockNo" }, { status: 400 });
+
+  const now = new Date();
+  const rows: unknown[] = [];
+  for (let i = 0; i < months; i++) {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+    const target = `https://www.twse.com.tw/exchangeReport/STOCK_DAY?response=json&date=${twseMonthDate(d)}&stockNo=${stockNo}`;
+    try {
+      const upstream = await fetch(target, {
+        headers: { accept: "application/json,text/plain,*/*", "user-agent": "Mozilla/5.0 CryptoHunterAI/1.0" },
+      });
+      if (!upstream.ok) continue;
+      const payload = await upstream.json();
+      rows.push(...normalizeTwseStockDayPayload(payload));
+    } catch {
+      // 單月失敗不阻斷整體歷史資料。
+    }
+  }
+  return jsonResponse(rows, { headers: { "cache-control": "public, max-age=1800, s-maxage=3600" } });
+}
+
 function jsonResponse(data: unknown, init?: ResponseInit) {
   const headers = new Headers(init?.headers);
   headers.set("content-type", "application/json; charset=utf-8");
@@ -101,6 +157,9 @@ async function normalizeCatastrophicSsrResponse(response: Response): Promise<Res
 
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
+    const twHistoryResponse = await handleTwHistoryProxy(request);
+    if (twHistoryResponse) return twHistoryResponse;
+
     const twProxyResponse = await handleTwProxy(request);
     if (twProxyResponse) return twProxyResponse;
 
