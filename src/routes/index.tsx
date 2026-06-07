@@ -4,6 +4,7 @@ import { getAll24h, getAllPremium, fmtNum, fmtPrice, type Ticker24h, type Premiu
 import { fullMarketTickerSignal, pumpRadarSignal } from "@/lib/signal";
 import { autoRecordLiveTickerSignal, getSignals, type SignalRecord } from "@/lib/signalHistory";
 import { TIMEZONE_OPTIONS, formatSignalDateTime, formatSignalTimeOnly, getSelectedTimezone, setSelectedTimezone } from "@/lib/timezone";
+import { formatLifecycleDuration, getLifecycleStageMeta, updateRadarLifecycles, type RadarLifecycleState } from "@/lib/radarLifecycle";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -117,7 +118,7 @@ function Index() {
         <div className="text-xs text-muted-foreground mb-2">
           USDT-M 永續合約 · {filtered.length} 個 · 每 5 秒掃描 · 訊號時區：{timezone}
         </div>
-        <MarketIntelligence rows={rows} timezone={timezone} />
+        <RadarLifecycleMarquee rows={rows} timezone={timezone} />
         <DirectOpenBoard rows={rows} timezone={timezone} />
         <PumpRadar rows={rows} timezone={timezone} />
         <LiveSignalBoard rows={rows} timezone={timezone} />
@@ -171,162 +172,117 @@ function Index() {
 
 
 
-type MarketBrief = {
-  mood: string;
-  moodScore: number;
-  breadthText: string;
-  strongestSector: string;
-  weakestSector: string;
-  bestOpen?: OpenCandidate;
-  bestPump?: { symbol: string; pumpScore: number; risk: number; change: number; volume: number };
-  strongestVolume?: { symbol: string; volume: number; change: number };
-  alerts: string[];
-};
 
-const SECTOR_RULES: { name: string; includes: string[] }[] = [
-  { name: "Meme", includes: ["PEPE", "DOGE", "SHIB", "FLOKI", "BONK", "WIF", "POPCAT", "MEW", "TURBO", "BRETT", "MEME", "PENGU"] },
-  { name: "AI", includes: ["AI", "FET", "TAO", "WLD", "ARKM", "NMR", "PHB", "AGIX", "RENDER", "RNDR", "GRASS", "VIRTUAL"] },
-  { name: "DeFi", includes: ["UNI", "AAVE", "COMP", "CRV", "MKR", "SNX", "LDO", "ENA", "PENDLE", "RUNE", "DYDX"] },
-  { name: "Layer1", includes: ["BTC", "ETH", "SOL", "BNB", "SUI", "APT", "AVAX", "TON", "ADA", "DOT", "NEAR", "ATOM", "FIL"] },
-  { name: "Layer2", includes: ["ARB", "OP", "STRK", "MANTA", "METIS", "ZK", "POL", "MATIC"] },
-  { name: "Gaming", includes: ["GALA", "PIXEL", "IMX", "SAND", "MANA", "APE", "AXS", "YGG", "MAGIC"] },
-  { name: "RWA", includes: ["ONDO", "OM", "LINK", "PENDLE", "CFG", "POLYX", "TRU"] },
-];
-
-function detectSector(symbol: string) {
-  const base = symbol.replace(/USDT$/, "").replace(/^1000/, "");
-  for (const sector of SECTOR_RULES) {
-    if (sector.includes.some((x) => base.includes(x))) return sector.name;
-  }
-  return "Other";
-}
-
-function buildMarketBrief(rows: Row[], timezone: string): MarketBrief {
-  const validRows = rows.filter((r) => Number.isFinite(parseFloat(r.priceChangePercent)) && Number.isFinite(parseFloat(r.quoteVolume)));
-  const upCount = validRows.filter((r) => parseFloat(r.priceChangePercent) > 0).length;
-  const breadth = validRows.length ? Math.round((upCount / validRows.length) * 100) : 0;
-  const avgFunding = validRows.reduce((sum, r) => sum + (r.funding ? parseFloat(r.funding) * 100 : 0), 0) / Math.max(1, validRows.length);
-  const moodScore = Math.max(0, Math.min(100, Math.round(breadth * 0.7 + Math.min(25, Math.max(-15, avgFunding * 250)) + 15)));
-  const mood = moodScore >= 72 ? "🚀 偏熱" : moodScore >= 56 ? "🟢 偏多" : moodScore >= 42 ? "😐 中性" : moodScore >= 28 ? "🟠 偏空" : "😱 恐慌";
-
-  const sectorMap = new Map<string, { changeSum: number; volumeSum: number; count: number }>();
-  for (const r of validRows) {
-    const sector = detectSector(r.symbol);
-    const v = sectorMap.get(sector) ?? { changeSum: 0, volumeSum: 0, count: 0 };
-    v.changeSum += parseFloat(r.priceChangePercent);
-    v.volumeSum += parseFloat(r.quoteVolume);
-    v.count += 1;
-    sectorMap.set(sector, v);
-  }
-  const sectors = [...sectorMap.entries()]
-    .filter(([, v]) => v.count >= 2)
-    .map(([name, v]) => ({ name, avgChange: v.changeSum / v.count, volume: v.volumeSum, count: v.count }))
-    .sort((a, b) => b.avgChange - a.avgChange);
-  const strongestSector = sectors[0] ? `${sectors[0].name} ${sectors[0].avgChange >= 0 ? "+" : ""}${sectors[0].avgChange.toFixed(2)}%` : "—";
-  const weakestSector = sectors.at(-1) ? `${sectors.at(-1)!.name} ${sectors.at(-1)!.avgChange >= 0 ? "+" : ""}${sectors.at(-1)!.avgChange.toFixed(2)}%` : "—";
-
-  const openCandidates = validRows
-    .map(calcOpenCandidate)
-    .filter((x): x is OpenCandidate => Boolean(x))
-    .sort((a, b) => b.openScore - a.openScore || b.entryQuality - a.entryQuality);
-  const bestOpen = openCandidates.find((x) => x.actionLabel.includes("可直接")) ?? openCandidates[0];
-
-  const pumpRows = validRows
+function scanPumpRadarRows(rows: Row[]) {
+  return rows
     .map((r) => {
-      const sig = pumpRadarSignal({ priceChangePercent: r.priceChangePercent, funding: r.funding, quoteVolume: r.quoteVolume, lastPrice: r.lastPrice, highPrice: r.highPrice, lowPrice: r.lowPrice });
-      return {
-        symbol: r.symbol,
-        pumpScore: sig.scores?.pumpScore ?? sig.confidence ?? 0,
-        risk: sig.scores?.riskScore ?? 50,
-        change: parseFloat(r.priceChangePercent),
-        volume: parseFloat(r.quoteVolume),
-      };
+      const sig = pumpRadarSignal({
+        priceChangePercent: r.priceChangePercent,
+        funding: r.funding,
+        quoteVolume: r.quoteVolume,
+        lastPrice: r.lastPrice,
+        highPrice: r.highPrice,
+        lowPrice: r.lowPrice,
+      });
+      const pumpScore = sig.scores?.pumpScore ?? sig.confidence ?? 0;
+      const risk = sig.scores?.riskScore ?? 50;
+      const price = parseFloat(r.lastPrice);
+      const change = parseFloat(r.priceChangePercent);
+      const quoteVol = parseFloat(r.quoteVolume);
+      return { r, sig, pumpScore, risk, price, change, quoteVol };
     })
     .filter((x) => x.pumpScore >= 45)
-    .sort((a, b) => b.pumpScore - a.pumpScore || a.risk - b.risk);
-  const bestPump = pumpRows[0];
-  const strongestVolume = validRows
-    .map((r) => ({ symbol: r.symbol, volume: parseFloat(r.quoteVolume), change: parseFloat(r.priceChangePercent) }))
-    .sort((a, b) => b.volume - a.volume)[0];
-
-  const alerts: string[] = [];
-  if (bestOpen) alerts.push(`${bestOpen.actionLabel.includes("可直接") ? "🟢" : "🟡"} ${bestOpen.r.symbol} ${bestOpen.sideLabel} Open ${bestOpen.openScore} · RR ${bestOpen.rr}R`);
-  if (bestPump) alerts.push(`🚀 ${bestPump.symbol} Pump ${Math.round(bestPump.pumpScore)} · 24h ${bestPump.change >= 0 ? "+" : ""}${bestPump.change.toFixed(2)}%`);
-  if (strongestVolume) alerts.push(`💰 成交額最大 ${strongestVolume.symbol} $${fmtNum(String(strongestVolume.volume))}`);
-  if (sectors[0]) alerts.push(`🔥 最強板塊 ${strongestSector}`);
-  if (sectors.at(-1)) alerts.push(`⚠ 最弱板塊 ${weakestSector}`);
-  alerts.push(`📊 漲跌家數 ${upCount}/${validRows.length} · ${breadth}% 上漲`);
-  alerts.push(`🕒 更新 ${formatSignalTimeOnly(Date.now(), timezone)}`);
-
-  return {
-    mood,
-    moodScore,
-    breadthText: `${upCount}/${validRows.length} 上漲 · ${breadth}%`,
-    strongestSector,
-    weakestSector,
-    bestOpen,
-    bestPump,
-    strongestVolume,
-    alerts,
-  };
+    .sort((a, b) => b.pumpScore - a.pumpScore || a.risk - b.risk || b.change - a.change);
 }
 
-function MarketIntelligence({ rows, timezone }: { rows: Row[]; timezone: string }) {
-  const brief = useMemo(() => buildMarketBrief(rows, timezone), [rows, timezone]);
-  const marquee = brief.alerts.length ? [...brief.alerts, ...brief.alerts] : ["市場情報載入中…", "市場情報載入中…"];
+function RadarLifecycleMarquee({ rows, timezone }: { rows: Row[]; timezone: string }) {
+  const [lifecycles, setLifecycles] = useState<RadarLifecycleState[]>([]);
+  const [now, setNow] = useState(() => Date.now());
+
+  const pumpItems = useMemo(() => scanPumpRadarRows(rows).slice(0, 80), [rows]);
+
+  useEffect(() => {
+    const update = () => {
+      const states = updateRadarLifecycles(
+        pumpItems.map((x) => ({
+          symbol: x.r.symbol,
+          pumpScore: x.pumpScore,
+          risk: x.risk,
+          price: x.price,
+          side: x.sig.side,
+          source: "PUMP_RADAR",
+        })),
+      );
+      setLifecycles(states);
+      setNow(Date.now());
+    };
+    update();
+    const timer = window.setInterval(update, 60_000);
+    return () => window.clearInterval(timer);
+  }, [pumpItems.map((x) => `${x.r.symbol}:${Math.round(x.pumpScore)}:${Math.round(x.risk)}`).join("|")]);
+
+  const topLifecycle = lifecycles
+    .filter((x) => x.currentPumpScore >= 45)
+    .sort((a, b) => {
+      const stageWeight = { CONFIRMED: 5, NEAR_BREAKOUT: 4, BUILDING: 3, NEW: 2, WATCH: 1, FADING: 0 } as Record<string, number>;
+      return (stageWeight[b.stage] ?? 0) - (stageWeight[a.stage] ?? 0) || b.currentPumpScore - a.currentPumpScore || a.firstDetectedAt - b.firstDetectedAt;
+    })
+    .slice(0, 10);
+
+  const snippets = topLifecycle.map((x) => {
+    const meta = getLifecycleStageMeta(x.stage);
+    const age = formatLifecycleDuration(now - x.firstDetectedAt);
+    const delta = x.currentPumpScore - x.previousPumpScore;
+    const trend = delta > 3 ? "持續增強" : delta < -5 ? "轉弱" : "維持";
+    return `${meta.icon} ${x.symbol} ${meta.label} · ${age} · Pump ${x.currentPumpScore} · ${trend}`;
+  });
+
+  if (topLifecycle.length === 0) {
+    return (
+      <section className="rounded-lg border border-border bg-card/70 p-3 mb-4">
+        <div className="text-xs text-muted-foreground">🚀 Radar 生命週期：目前尚無 Pump Score ≥ 45 的觀察幣。</div>
+      </section>
+    );
+  }
 
   return (
-    <section className="rounded-lg border border-primary/30 bg-card/80 overflow-hidden mb-4">
-      <div className="market-marquee border-b border-border bg-primary/10">
-        <div className="market-marquee-track">
-          {marquee.map((item, idx) => (
-            <span key={`${item}-${idx}`} className="market-marquee-item">{item}</span>
-          ))}
+    <section className="rounded-lg border border-primary/35 bg-primary/5 p-3 mb-4 overflow-hidden">
+      <div className="flex items-center justify-between gap-3 mb-2">
+        <div>
+          <h2 className="text-sm font-medium">🚀 Radar 生命週期跑馬燈</h2>
+          <p className="text-xs text-muted-foreground mt-1">所有進入 Pump Radar 的幣都會追蹤：剛出現 → 增強中 → 接近突破 → 已確認。</p>
+        </div>
+        <div className="text-xs text-muted-foreground text-right">更新 {formatSignalTimeOnly(now, timezone)}</div>
+      </div>
+      <div className="rounded-md border border-border bg-background/50 px-3 py-2 overflow-hidden whitespace-nowrap">
+        <div className="inline-block animate-[marquee_38s_linear_infinite] text-xs text-foreground">
+          {snippets.join("　　｜　　")}
         </div>
       </div>
-      <div className="p-3">
-        <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
-          <div>
-            <h2 className="text-sm font-medium">🔥 今日市場情報</h2>
-            <p className="text-xs text-muted-foreground mt-1">跑馬燈會自動整理可開單、Pump Radar、板塊輪動、成交異常與市場情緒。這區只做提醒，不等於保證獲利。</p>
-          </div>
-          <div className="text-right text-xs text-muted-foreground">{formatSignalDateTime(Date.now(), timezone)}</div>
-        </div>
-        <div className="grid md:grid-cols-4 gap-2 text-xs">
-          <div className="rounded-md border border-border bg-background/60 p-3">
-            <div className="text-muted-foreground">市場情緒</div>
-            <div className="mt-1 text-lg font-semibold">{brief.mood}</div>
-            <div className="mt-1 text-muted-foreground">溫度 {brief.moodScore}/100 · {brief.breadthText}</div>
-          </div>
-          <div className="rounded-md border border-border bg-background/60 p-3">
-            <div className="text-muted-foreground">板塊輪動</div>
-            <div className="mt-1 font-semibold text-bull">強：{brief.strongestSector}</div>
-            <div className="mt-1 font-semibold text-bear">弱：{brief.weakestSector}</div>
-          </div>
-          <div className="rounded-md border border-border bg-background/60 p-3">
-            <div className="text-muted-foreground">最佳開單候選</div>
-            {brief.bestOpen ? (
-              <Link to="/symbol/$symbol" params={{ symbol: brief.bestOpen.r.symbol }} className="block mt-1 hover:text-primary">
-                <div className="font-semibold">{brief.bestOpen.r.symbol} · {brief.bestOpen.sideLabel}</div>
-                <div className="text-muted-foreground">Open {brief.bestOpen.openScore} · Entry {brief.bestOpen.entryQuality} · RR {brief.bestOpen.rr}R</div>
-              </Link>
-            ) : <div className="mt-1 text-muted-foreground">暫無</div>}
-          </div>
-          <div className="rounded-md border border-border bg-background/60 p-3">
-            <div className="text-muted-foreground">最大異常 / Pump</div>
-            {brief.bestPump ? (
-              <Link to="/symbol/$symbol" params={{ symbol: brief.bestPump.symbol }} className="block mt-1 hover:text-primary">
-                <div className="font-semibold">{brief.bestPump.symbol}</div>
-                <div className="text-muted-foreground">Pump {Math.round(brief.bestPump.pumpScore)} · Risk {Math.round(brief.bestPump.risk)} · 24h {brief.bestPump.change >= 0 ? "+" : ""}{brief.bestPump.change.toFixed(2)}%</div>
-              </Link>
-            ) : <div className="mt-1 text-muted-foreground">暫無</div>}
-          </div>
-        </div>
+      <div className="grid md:grid-cols-2 xl:grid-cols-4 gap-2 mt-3 text-xs">
+        {topLifecycle.slice(0, 4).map((x) => {
+          const meta = getLifecycleStageMeta(x.stage);
+          return (
+            <Link key={x.symbol} to="/symbol/$symbol" params={{ symbol: x.symbol }} className="rounded-md border border-border bg-background/55 p-3 hover:bg-accent/30 transition-colors">
+              <div className="flex justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-foreground">{x.symbol}</div>
+                  <div className={`mt-1 font-medium ${meta.tone}`}>{meta.icon} {meta.label}</div>
+                </div>
+                <div className="text-right tabular-nums">
+                  <div className="text-lg font-semibold text-primary">{x.currentPumpScore}</div>
+                  <div className="text-muted-foreground">最高 {x.highestPumpScore}</div>
+                </div>
+              </div>
+              <div className="mt-2 text-muted-foreground">生命週期 {formatLifecycleDuration(now - x.firstDetectedAt)} · 觀察 {x.observations} 次</div>
+              <div className="mt-1 text-muted-foreground">Risk {Math.round(x.risk ?? 0)} · {formatSignalDateTime(x.firstDetectedAt, timezone)}</div>
+            </Link>
+          );
+        })}
       </div>
     </section>
   );
 }
-
 
 type OpenCandidate = {
   r: Row;
@@ -520,21 +476,25 @@ function DirectOpenBoard({ rows, timezone }: { rows: Row[]; timezone: string }) 
 
 
 function PumpRadar({ rows, timezone }: { rows: Row[]; timezone: string }) {
-  const items = useMemo(() => {
-    return rows
-      .map((r) => {
-        const sig = pumpRadarSignal({ priceChangePercent: r.priceChangePercent, funding: r.funding, quoteVolume: r.quoteVolume, lastPrice: r.lastPrice, highPrice: r.highPrice, lowPrice: r.lowPrice });
-        const pumpScore = sig.scores?.pumpScore ?? sig.confidence ?? 0;
-        const risk = sig.scores?.riskScore ?? 50;
-        const price = parseFloat(r.lastPrice);
-        const change = parseFloat(r.priceChangePercent);
-        const quoteVol = parseFloat(r.quoteVolume);
-        return { r, sig, pumpScore, risk, price, change, quoteVol };
-      })
-      .filter((x) => x.pumpScore >= 45)
-      .sort((a, b) => b.pumpScore - a.pumpScore || a.risk - b.risk || b.change - a.change)
-      .slice(0, 12);
-  }, [rows]);
+  const [lifecycleMap, setLifecycleMap] = useState<Map<string, RadarLifecycleState>>(() => new Map());
+  const [now, setNow] = useState(() => Date.now());
+
+  const items = useMemo(() => scanPumpRadarRows(rows).slice(0, 12), [rows]);
+
+  useEffect(() => {
+    const states = updateRadarLifecycles(
+      scanPumpRadarRows(rows).slice(0, 80).map((x) => ({
+        symbol: x.r.symbol,
+        pumpScore: x.pumpScore,
+        risk: x.risk,
+        price: x.price,
+        side: x.sig.side,
+        source: "PUMP_RADAR",
+      })),
+    );
+    setLifecycleMap(new Map(states.map((x) => [x.symbol, x])));
+    setNow(Date.now());
+  }, [rows.map((r) => `${r.symbol}:${r.lastPrice}:${r.priceChangePercent}`).slice(0, 180).join("|")]);
 
   useEffect(() => {
     for (const item of items.slice(0, 6)) {
@@ -574,16 +534,23 @@ function PumpRadar({ rows, timezone }: { rows: Row[]; timezone: string }) {
             const tone = qualified ? "text-bull" : "text-muted-foreground";
             const tp1 = x.price * (x.pumpScore >= 78 ? 1.055 : 1.028);
             const sl = x.price * (x.risk >= 74 ? 0.984 : 0.974);
+            const lifecycle = lifecycleMap.get(x.r.symbol);
+            const meta = getLifecycleStageMeta(lifecycle?.stage ?? "WATCH");
+            const age = lifecycle ? formatLifecycleDuration(now - lifecycle.firstDetectedAt) : "0m";
+            const delta = lifecycle ? lifecycle.currentPumpScore - lifecycle.previousPumpScore : 0;
+            const trendText = delta > 3 ? "持續增強" : delta < -5 ? "轉弱中" : "維持觀察";
             return (
               <Link key={x.r.symbol} to="/symbol/$symbol" params={{ symbol: x.r.symbol }} className="rounded-md border border-border bg-background/60 p-3 hover:bg-accent/30 transition-colors">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="font-semibold text-foreground">{x.r.symbol}</div>
                     <div className={`mt-1 font-semibold ${tone}`}>{qualified ? `${x.sig.grade}級早期觀察` : "早期候選"}</div>
+                    <div className={`mt-1 font-medium ${meta.tone}`}>{meta.icon} {meta.label} · {age} · {trendText}</div>
                     <div className="mt-1 text-muted-foreground">24h {x.change >= 0 ? "+" : ""}{x.change.toFixed(2)}% · 成交額 ${fmtNum(x.quoteVol)}</div>
                   </div>
                   <div className="text-right tabular-nums">
                     <div className={`text-lg font-semibold ${tone}`}>{Math.round(x.pumpScore)}</div>
+                    <div className="text-muted-foreground">最高 {lifecycle?.highestPumpScore ?? Math.round(x.pumpScore)}</div>
                     <div className="text-muted-foreground">Risk {Math.round(x.risk)}</div>
                   </div>
                 </div>
@@ -592,7 +559,7 @@ function PumpRadar({ rows, timezone }: { rows: Row[]; timezone: string }) {
                   <div>TP1 <span className="text-foreground tabular-nums">{fmtPrice(tp1)}</span></div>
                   <div>SL <span className="text-foreground tabular-nums">{fmtPrice(sl)}</span></div>
                 </div>
-                <div className="mt-2 text-muted-foreground">Funding {x.r.funding ? (parseFloat(x.r.funding) * 100).toFixed(4) + "%" : "—"} · 觸發後會進 Strategy Lab 驗證</div>
+                <div className="mt-2 text-muted-foreground">Funding {x.r.funding ? (parseFloat(x.r.funding) * 100).toFixed(4) + "%" : "—"} · 首次出現 {lifecycle ? formatSignalDateTime(lifecycle.firstDetectedAt, timezone) : "—"}</div>
               </Link>
             );
           })}
