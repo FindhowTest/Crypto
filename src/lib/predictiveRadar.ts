@@ -1,261 +1,279 @@
-export type PredictiveStage = "WATCH" | "SETUP" | "ENTRY" | "FADING";
+export type PredictiveSide = "BUY" | "SELL" | "WATCH";
+export type PredictiveStage = "WATCHLIST" | "SETUP" | "ENTRY" | "FADING";
 
-export interface PredictiveInput {
+export interface PredictiveTickerInput {
   symbol: string;
   lastPrice: string;
-  priceChangePercent: string;
-  quoteVolume: string;
   highPrice?: string;
   lowPrice?: string;
+  priceChangePercent?: string;
+  quoteVolume?: string;
   funding?: string;
-  btcChangePct?: number;
 }
 
-export interface PredictiveSnapshot {
+export interface PredictiveRadarItem {
   symbol: string;
-  time: number;
+  side: PredictiveSide;
+  stage: PredictiveStage;
   price: number;
+  current: number;
+  momentum: number;
+  potential: number;
+  newMoneySpeed: number;
+  rangePosition: number;
   changePct: number;
   quoteVolume: number;
+  fundingPct: number;
+  breakoutPrice: number;
+  retestPrice: number;
+  invalidationPrice: number;
+  entryPrice: number;
+  stopLoss: number;
+  target1: number;
+  target2: number;
+  rr: number;
+  reasonTags: string[];
+  warningTags: string[];
+  ageLabel: string;
 }
 
-export interface PredictiveRadarResult {
+interface PredictiveMemorySnapshot {
   symbol: string;
+  ts: number;
   price: number;
-  currentScore: number;
-  momentumScore: number;
-  potentialScore: number;
-  setupScore: number;
-  stage: PredictiveStage;
-  stageLabel: string;
-  actionHint: string;
-  reasons: string[];
-  warnings: string[];
-  breakoutPrice?: number;
-  supportPrice?: number;
-  invalidPrice?: number;
-  rr?: number;
+  quoteVolume: number;
+  changePct: number;
   rangePosition: number;
-  volumeDeltaPct: number;
-  changeAcceleration: number;
-  relativeStrength: number;
-  isTooLate: boolean;
+  potential: number;
+  newMoneySpeed: number;
 }
 
-const STORAGE_KEY = "crypto_hunter_predictive_snapshots_v1";
-const MAX_AGE_MS = 90 * 60 * 1000;
+const KEY = "crypto_hunter_predictive_radar_v1";
+const MAX_AGE_MS = 6 * 60 * 60 * 1000;
 
-function clamp(n: number, min: number, max: number): number {
+function clamp(n: number, min = 0, max = 100) {
+  if (!Number.isFinite(n)) return min;
   return Math.max(min, Math.min(max, n));
 }
 
-function toNumber(v?: string): number {
-  const n = v == null ? NaN : parseFloat(v);
-  return Number.isFinite(n) ? n : NaN;
+function parseNum(v?: string, fallback = 0) {
+  const n = v == null ? NaN : Number.parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
 }
 
-function readSnapshots(): Record<string, PredictiveSnapshot[]> {
-  if (typeof window === "undefined") return {};
+function getMemory(): Map<string, PredictiveMemorySnapshot> {
+  if (typeof window === "undefined") return new Map();
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? parsed : {};
+    const raw = window.localStorage.getItem(KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    const now = Date.now();
+    return new Map(
+      (Array.isArray(arr) ? arr : [])
+        .filter((x) => x && typeof x.symbol === "string" && now - Number(x.ts ?? 0) < MAX_AGE_MS)
+        .map((x) => [x.symbol, x as PredictiveMemorySnapshot]),
+    );
   } catch {
-    return {};
+    return new Map();
   }
 }
 
-function writeSnapshots(data: Record<string, PredictiveSnapshot[]>) {
+function saveMemory(map: Map<string, PredictiveMemorySnapshot>) {
   if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-  } catch {
-    // ignore storage quota/private mode
-  }
+  const now = Date.now();
+  const arr = [...map.values()]
+    .filter((x) => now - x.ts < MAX_AGE_MS)
+    .sort((a, b) => b.ts - a.ts)
+    .slice(0, 500);
+  window.localStorage.setItem(KEY, JSON.stringify(arr));
 }
 
-export function updatePredictiveSnapshots(inputs: PredictiveInput[], now = Date.now()) {
-  const db = readSnapshots();
-  const alive = new Set(inputs.map((x) => x.symbol));
-  for (const input of inputs) {
-    const price = toNumber(input.lastPrice);
-    const changePct = toNumber(input.priceChangePercent);
-    const quoteVolume = toNumber(input.quoteVolume);
-    if (!Number.isFinite(price) || !Number.isFinite(changePct) || !Number.isFinite(quoteVolume)) continue;
-    const list = db[input.symbol] ?? [];
-    const last = list.at(-1);
-    if (!last || now - last.time >= 45_000 || Math.abs(last.price - price) / Math.max(price, 1e-12) > 0.0005) {
-      list.push({ symbol: input.symbol, time: now, price, changePct, quoteVolume });
-    }
-    db[input.symbol] = list.filter((x) => now - x.time <= MAX_AGE_MS).slice(-80);
-  }
-  for (const key of Object.keys(db)) {
-    if (!alive.has(key)) db[key] = db[key].filter((x) => now - x.time <= MAX_AGE_MS);
-    if (db[key].length === 0) delete db[key];
-  }
-  writeSnapshots(db);
+function qualityByQuoteVolume(quoteVolume: number) {
+  if (quoteVolume >= 800_000_000) return 86;
+  if (quoteVolume >= 250_000_000) return 75;
+  if (quoteVolume >= 80_000_000) return 66;
+  if (quoteVolume >= 20_000_000) return 58;
+  if (quoteVolume >= 5_000_000) return 48;
+  if (quoteVolume >= 1_000_000) return 35;
+  return 16;
 }
 
-function findPast(list: PredictiveSnapshot[], now: number, ageMs: number): PredictiveSnapshot | undefined {
-  const target = now - ageMs;
-  let best: PredictiveSnapshot | undefined;
-  let bestDiff = Number.POSITIVE_INFINITY;
-  for (const item of list) {
-    const diff = Math.abs(item.time - target);
-    if (diff < bestDiff) {
-      best = item;
-      bestDiff = diff;
-    }
-  }
-  return best;
+function formatAge(ms: number) {
+  const m = Math.max(0, Math.floor(ms / 60000));
+  if (m < 1) return "剛出現";
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  return r ? `${h}h${r}m` : `${h}h`;
 }
 
-export function calculatePredictiveRadar(input: PredictiveInput, now = Date.now()): PredictiveRadarResult | null {
-  const price = toNumber(input.lastPrice);
-  const changePct = toNumber(input.priceChangePercent);
-  const quoteVolume = toNumber(input.quoteVolume);
-  const high = toNumber(input.highPrice);
-  const low = toNumber(input.lowPrice);
-  const fundingPct = input.funding ? parseFloat(input.funding) * 100 : 0;
-  if (!Number.isFinite(price) || !Number.isFinite(changePct) || !Number.isFinite(quoteVolume)) return null;
+function buildTradePlan(args: {
+  side: PredictiveSide;
+  price: number;
+  high: number;
+  low: number;
+  rangePosition: number;
+  potential: number;
+}) {
+  const { side, price, high, low, potential } = args;
+  const range = high > low ? high - low : price * 0.04;
+  const volPct = clamp((range / price) * 100, 1.8, 12);
+  const riskPct = clamp(volPct * 0.42, 1.2, 5.8);
+  const rewardPct = clamp(volPct * (potential >= 85 ? 1.55 : 1.2), 2.2, 18);
 
-  const range = Number.isFinite(high) && Number.isFinite(low) && high > low ? high - low : NaN;
-  const rangePosition = Number.isFinite(range) ? clamp(((price - low) / range) * 100, 0, 100) : 50;
-  const db = readSnapshots();
-  const list = db[input.symbol] ?? [];
-  const past15 = findPast(list, now, 15 * 60 * 1000) ?? list[0];
-  const past45 = findPast(list, now, 45 * 60 * 1000) ?? list[0];
+  if (side === "SELL") {
+    const entry = price;
+    const stop = price * (1 + riskPct / 100);
+    const target1 = price * (1 - rewardPct * 0.48 / 100);
+    const target2 = price * (1 - rewardPct / 100);
+    const breakout = low * 0.998;
+    const retest = price * 1.006;
+    return {
+      entryPrice: entry,
+      stopLoss: stop,
+      target1,
+      target2,
+      rr: Math.abs(target2 - entry) / Math.max(Math.abs(entry - stop), price * 0.001),
+      breakoutPrice: breakout,
+      retestPrice: retest,
+      invalidationPrice: stop,
+    };
+  }
 
-  const changeAcceleration = past15 ? changePct - past15.changePct : 0;
-  const longerAcceleration = past45 ? changePct - past45.changePct : changeAcceleration;
-  const volumeDeltaPct = past15 && past15.quoteVolume > 0 ? ((quoteVolume - past15.quoteVolume) / past15.quoteVolume) * 100 : 0;
-  const longerVolumeDeltaPct = past45 && past45.quoteVolume > 0 ? ((quoteVolume - past45.quoteVolume) / past45.quoteVolume) * 100 : volumeDeltaPct;
-  const relativeStrength = changePct - (input.btcChangePct ?? 0);
-
-  const liquidityEarlyScore =
-    quoteVolume >= 2_000_000 && quoteVolume <= 120_000_000
-      ? 78
-      : quoteVolume > 120_000_000 && quoteVolume <= 450_000_000
-        ? 60
-        : quoteVolume > 450_000_000
-          ? 38
-          : quoteVolume >= 700_000
-            ? 50
-            : 16;
-
-  const currentScore = Math.round(
-    clamp(
-      Math.max(0, changePct) * 2.1 +
-        (rangePosition >= 55 ? (rangePosition - 50) * 0.55 : 0) +
-        liquidityEarlyScore * 0.35 -
-        (changePct > 18 ? 16 : 0) -
-        (fundingPct > 0.08 ? 14 : 0),
-      0,
-      100,
-    ),
-  );
-
-  const momentumScore = Math.round(
-    clamp(
-      42 +
-        changeAcceleration * 9 +
-        longerAcceleration * 4 +
-        Math.min(35, Math.max(0, volumeDeltaPct) * 1.2) +
-        Math.min(18, Math.max(0, longerVolumeDeltaPct) * 0.35) +
-        Math.max(0, relativeStrength) * 2.2 -
-        (changeAcceleration < -1 ? 18 : 0) -
-        (volumeDeltaPct < -8 ? 12 : 0),
-      0,
-      100,
-    ),
-  );
-
-  const potentialScore = Math.round(
-    clamp(
-      liquidityEarlyScore * 0.22 +
-        momentumScore * 0.42 +
-        Math.max(0, relativeStrength) * 3.2 +
-        (rangePosition >= 45 && rangePosition <= 82 ? 20 : rangePosition > 88 ? 4 : 8) +
-        (changePct >= -1 && changePct <= 12 ? 16 : 0) -
-        (changePct > 20 ? 28 : 0) -
-        (fundingPct > 0.09 ? 16 : 0),
-      0,
-      100,
-    ),
-  );
-
-  const isTooLate = changePct >= 18 || rangePosition >= 94 || (changePct >= 12 && momentumScore < 58);
-  const setupScore = Math.round(
-    clamp(
-      potentialScore * 0.35 +
-        momentumScore * 0.35 +
-        currentScore * 0.2 +
-        (rangePosition >= 62 && rangePosition <= 88 ? 12 : 0) -
-        (isTooLate ? 25 : 0),
-      0,
-      100,
-    ),
-  );
-
-  let stage: PredictiveStage = "WATCH";
-  if (isTooLate || momentumScore < 35 || (potentialScore >= 55 && changeAcceleration < -2)) stage = "FADING";
-  else if (setupScore >= 78 && currentScore >= 55 && rangePosition >= 62) stage = "ENTRY";
-  else if (potentialScore >= 72 && momentumScore >= 62) stage = "SETUP";
-  else stage = "WATCH";
-
-  const stageLabel =
-    stage === "ENTRY" ? "⭐ 可準備開單" :
-    stage === "SETUP" ? "🚀 準備突破/發酵" :
-    stage === "FADING" ? "⚠ 可能已晚/轉弱" :
-    "👀 早期觀察";
-
-  const actionHint =
-    stage === "ENTRY" ? "可進明細頁確認 TP/SL，符合風控才小倉進場。" :
-    stage === "SETUP" ? "先加入觀察，等突破位或回踩確認，不要直接追。" :
-    stage === "FADING" ? "不追，等待下一輪結構或回踩。" :
-    "只觀察，不下單。";
-
-  const breakoutPrice = Number.isFinite(high) ? high * 1.002 : price * 1.012;
-  const supportPrice = Number.isFinite(low) ? Math.max(low, price * 0.94) : price * 0.94;
-  const invalidPrice = stage === "SETUP" || stage === "ENTRY" ? Math.min(price * 0.965, supportPrice) : undefined;
-  const rr = invalidPrice && breakoutPrice > price && price > invalidPrice
-    ? Number(((breakoutPrice - price) / (price - invalidPrice)).toFixed(2))
-    : undefined;
-
-  const reasons: string[] = [];
-  if (potentialScore >= 70) reasons.push("Potential 高：具備早期發酵條件。 ");
-  if (momentumScore >= 65) reasons.push("Momentum 增強：漲幅/成交額相對前段時間正在加速。 ");
-  if (relativeStrength > 2) reasons.push(`相對 BTC 強 ${relativeStrength.toFixed(1)}%。 `);
-  if (rangePosition >= 55 && rangePosition <= 88) reasons.push("價格位於可發動區，尚未完全衝到 24h 極高位。 ");
-  if (liquidityEarlyScore >= 60) reasons.push("成交額落在可監控區間，具備短線異動條件。 ");
-
-  const warnings: string[] = [];
-  if (isTooLate) warnings.push("24h 漲幅或區間位置偏高，可能已錯過第一段。 ");
-  if (fundingPct > 0.08) warnings.push("Funding 偏熱，追多風險提高。 ");
-  if (momentumScore < 40) warnings.push("動能轉弱，不宜追。 ");
-  if (quoteVolume < 700_000) warnings.push("成交額過低，容易插針。 ");
-
+  const entry = price;
+  const stop = price * (1 - riskPct / 100);
+  const target1 = price * (1 + rewardPct * 0.48 / 100);
+  const target2 = price * (1 + rewardPct / 100);
+  const breakout = high * 1.002;
+  const retest = price * 0.994;
   return {
-    symbol: input.symbol,
-    price,
-    currentScore,
-    momentumScore,
-    potentialScore,
-    setupScore,
-    stage,
-    stageLabel,
-    actionHint,
-    reasons,
-    warnings,
-    breakoutPrice,
-    supportPrice,
-    invalidPrice,
-    rr,
-    rangePosition: Math.round(rangePosition),
-    volumeDeltaPct,
-    changeAcceleration,
-    relativeStrength,
-    isTooLate,
+    entryPrice: entry,
+    stopLoss: stop,
+    target1,
+    target2,
+    rr: Math.abs(target2 - entry) / Math.max(Math.abs(entry - stop), price * 0.001),
+    breakoutPrice: breakout,
+    retestPrice: retest,
+    invalidationPrice: stop,
   };
+}
+
+export function buildPredictiveRadar(items: PredictiveTickerInput[]): PredictiveRadarItem[] {
+  const memory = getMemory();
+  const now = Date.now();
+  const out: PredictiveRadarItem[] = [];
+
+  for (const item of items) {
+    const symbol = item.symbol;
+    const price = parseNum(item.lastPrice);
+    const high = parseNum(item.highPrice, price);
+    const low = parseNum(item.lowPrice, price);
+    const quoteVolume = parseNum(item.quoteVolume);
+    const changePct = parseNum(item.priceChangePercent);
+    const fundingPct = parseNum(item.funding) * 100;
+    if (!symbol || !Number.isFinite(price) || price <= 0 || !symbol.endsWith("USDT")) continue;
+
+    const range = high > low ? high - low : price * 0.04;
+    const rangePosition = clamp(((price - low) / range) * 100, 0, 100);
+    const prev = memory.get(symbol);
+    const elapsedMin = prev ? Math.max(1, (now - prev.ts) / 60000) : 0;
+
+    const volumeAccel = prev
+      ? clamp(((quoteVolume - prev.quoteVolume) / Math.max(prev.quoteVolume, 1)) * 900 / elapsedMin + 35, 0, 100)
+      : qualityByQuoteVolume(quoteVolume) * 0.65;
+    const changeAccel = prev
+      ? clamp((changePct - prev.changePct) * 18 + 45, 0, 100)
+      : clamp(changePct * 5 + 45, 0, 100);
+    const rsAccel = prev
+      ? clamp((rangePosition - prev.rangePosition) * 2.1 + 45, 0, 100)
+      : clamp(rangePosition * 0.7, 0, 100);
+    const fundingSafe = fundingPct > 0.09 ? 15 : fundingPct > 0.055 ? 42 : fundingPct < -0.055 ? 78 : 66;
+    const smallMidCapBonus = quoteVolume >= 1_000_000 && quoteVolume <= 120_000_000 ? 12 : 0;
+
+    const newMoneySpeed = Math.round(
+      clamp(volumeAccel * 0.38 + changeAccel * 0.26 + rsAccel * 0.22 + fundingSafe * 0.14 + smallMidCapBonus, 0, 100),
+    );
+
+    const current = Math.round(
+      clamp(
+        qualityByQuoteVolume(quoteVolume) * 0.28 +
+          clamp(Math.max(changePct, 0) * 4.2, 0, 50) +
+          (rangePosition >= 78 ? 20 : rangePosition >= 62 ? 12 : 0) -
+          (fundingPct > 0.08 ? 16 : 0),
+        0,
+        100,
+      ),
+    );
+
+    const momentum = Math.round(
+      clamp(
+        prev
+          ? (newMoneySpeed - prev.newMoneySpeed) * 0.8 + (current - prev.potential) * 0.35 + 56
+          : newMoneySpeed * 0.74,
+        0,
+        100,
+      ),
+    );
+
+    const potential = Math.round(
+      clamp(newMoneySpeed * 0.46 + momentum * 0.34 + (100 - current) * 0.12 + (rangePosition >= 48 && rangePosition <= 78 ? 8 : 0), 0, 100),
+    );
+
+    const side: PredictiveSide = changePct < -2.5 && rangePosition < 35 ? "SELL" : "BUY";
+    const stage: PredictiveStage =
+      prev && potential + 10 < prev.potential
+        ? "FADING"
+        : potential >= 82 && momentum >= 68 && current >= 55
+          ? "SETUP"
+          : potential >= 62 && current <= 88
+            ? "WATCHLIST"
+            : current >= 82 && momentum >= 65
+              ? "ENTRY"
+              : "WATCHLIST";
+
+    const plan = buildTradePlan({ side, price, high, low, rangePosition, potential });
+    const reasonTags: string[] = [];
+    const warningTags: string[] = [];
+    if (newMoneySpeed >= 75) reasonTags.push("資金速度快");
+    if (momentum >= 70) reasonTags.push("動能增強");
+    if (potential >= 80) reasonTags.push("潛力高");
+    if (rangePosition >= 55 && rangePosition <= 78) reasonTags.push("尚未明顯追高");
+    if (rangePosition > 88 && changePct > 12) warningTags.push("可能已漲一段");
+    if (fundingPct > 0.08) warningTags.push("Funding過熱");
+    if (prev && potential + 10 < prev.potential) warningTags.push("轉弱中");
+
+    const firstTs = prev?.ts ?? now;
+    out.push({
+      symbol,
+      side,
+      stage,
+      price,
+      current,
+      momentum,
+      potential,
+      newMoneySpeed,
+      rangePosition: Math.round(rangePosition),
+      changePct,
+      quoteVolume,
+      fundingPct,
+      ageLabel: formatAge(now - firstTs),
+      ...plan,
+      rr: Number(plan.rr.toFixed(2)),
+      reasonTags,
+      warningTags,
+    });
+
+    memory.set(symbol, {
+      symbol,
+      ts: now,
+      price,
+      quoteVolume,
+      changePct,
+      rangePosition,
+      potential,
+      newMoneySpeed,
+    });
+  }
+
+  saveMemory(memory);
+  return out.sort((a, b) => b.potential - a.potential || b.momentum - a.momentum || b.newMoneySpeed - a.newMoneySpeed);
 }
