@@ -117,6 +117,7 @@ function Index() {
         <div className="text-xs text-muted-foreground mb-2">
           USDT-M 永續合約 · {filtered.length} 個 · 每 5 秒掃描 · 訊號時區：{timezone}
         </div>
+        <DirectOpenBoard rows={rows} timezone={timezone} />
         <PumpRadar rows={rows} timezone={timezone} />
         <LiveSignalBoard rows={rows} timezone={timezone} />
         <StrongSignalBoard rows={rows} />
@@ -167,6 +168,197 @@ function Index() {
   );
 }
 
+
+
+type OpenCandidate = {
+  r: Row;
+  sig: ReturnType<typeof fullMarketTickerSignal>;
+  sideLabel: "做多" | "做空";
+  sideText: "BUY" | "SELL";
+  price: number;
+  openScore: number;
+  entryQuality: number;
+  rr: number;
+  successProbability: number;
+  signalStrength: number;
+  risk: number;
+  signalAgeMin: number;
+  chaseLabel: string;
+  actionLabel: string;
+  tp1: number;
+  tp2: number;
+  sl: number;
+  source: string;
+};
+
+function calcOpenCandidate(r: Row): OpenCandidate | null {
+  const sig = fullMarketTickerSignal({
+    priceChangePercent: r.priceChangePercent,
+    funding: r.funding,
+    quoteVolume: r.quoteVolume,
+    lastPrice: r.lastPrice,
+    highPrice: r.highPrice,
+    lowPrice: r.lowPrice,
+  });
+  if (sig.side === "NEUTRAL") return null;
+
+  const price = parseFloat(r.lastPrice);
+  const high = parseFloat(r.highPrice || r.lastPrice);
+  const low = parseFloat(r.lowPrice || r.lastPrice);
+  const change = parseFloat(r.priceChangePercent || "0");
+  const quoteVol = parseFloat(r.quoteVolume || "0");
+  const fundingPct = r.funding ? parseFloat(r.funding) * 100 : 0;
+  if (!isFinite(price) || price <= 0) return null;
+
+  const signalStrength = sig.scores?.signalStrength ?? sig.confidence ?? 0;
+  const risk = sig.scores?.riskScore ?? 55;
+  const pumpScore = sig.scores?.pumpScore ?? 0;
+  const sideText: "BUY" | "SELL" = sig.side === "LONG" ? "BUY" : "SELL";
+  const sideLabel = sideText === "BUY" ? "做多" : "做空";
+
+  const range = high > low ? high - low : price * 0.02;
+  const posInRange = Math.max(0, Math.min(1, (price - low) / range));
+  const isChasingLong = sideText === "BUY" && (posInRange > 0.82 || change > 9);
+  const isChasingShort = sideText === "SELL" && (posInRange < 0.18 || change < -9);
+  const isNearBetterEntryLong = sideText === "BUY" && posInRange <= 0.72;
+  const isNearBetterEntryShort = sideText === "SELL" && posInRange >= 0.28;
+
+  let entryQuality = 50;
+  entryQuality += signalStrength >= 88 ? 16 : signalStrength >= 78 ? 10 : signalStrength >= 68 ? 4 : -16;
+  entryQuality += sig.grade === "A+" ? 12 : sig.grade === "A" ? 8 : sig.grade === "B" ? 0 : -12;
+  entryQuality += risk <= 50 ? 12 : risk <= 68 ? 6 : risk <= 82 ? -4 : -16;
+  entryQuality += quoteVol >= 80_000_000 ? 10 : quoteVol >= 20_000_000 ? 4 : -10;
+  entryQuality += sideText === "BUY" ? (isNearBetterEntryLong ? 10 : 0) : (isNearBetterEntryShort ? 10 : 0);
+  if (isChasingLong || isChasingShort) entryQuality -= 24;
+  if (Math.abs(fundingPct) > 0.08) entryQuality -= 10;
+  entryQuality = Math.round(Math.max(0, Math.min(100, entryQuality)));
+
+  const atrLikePct = Math.max(1.2, Math.min(5.5, Math.abs(change) / 3 + 1.4));
+  const riskPct = Math.max(1.0, atrLikePct * (risk >= 75 ? 0.8 : 1.0));
+  const rewardPct = Math.max(2.0, atrLikePct * (signalStrength >= 88 ? 2.8 : 2.25));
+  const rr = Number(Math.max(0.8, Math.min(5, rewardPct / riskPct)).toFixed(2));
+
+  const successProbability = Math.round(Math.max(35, Math.min(78,
+    38 + signalStrength * 0.22 + entryQuality * 0.18 + (rr >= 2.5 ? 8 : rr >= 2 ? 4 : -4) - Math.max(0, risk - 60) * 0.22 + (pumpScore >= 75 && sideText === "BUY" ? 5 : 0)
+  )));
+  const openScore = Math.round(Math.max(0, Math.min(100,
+    signalStrength * 0.30 + entryQuality * 0.30 + Math.min(100, rr * 28) * 0.20 + successProbability * 0.20
+  )));
+
+  const sl = sideText === "BUY" ? price * (1 - riskPct / 100) : price * (1 + riskPct / 100);
+  const tp1 = sideText === "BUY" ? price * (1 + rewardPct * 0.45 / 100) : price * (1 - rewardPct * 0.45 / 100);
+  const tp2 = sideText === "BUY" ? price * (1 + rewardPct / 100) : price * (1 - rewardPct / 100);
+
+  let chaseLabel = "🟢 可追";
+  if (isChasingLong || isChasingShort) chaseLabel = "🔴 已錯過/不追";
+  else if (entryQuality < 72) chaseLabel = sideText === "BUY" ? "🟡 等回踩" : "🟡 等反彈";
+
+  let actionLabel = "🟡 等回踩/反彈";
+  if (openScore >= 80 && signalStrength >= 75 && entryQuality >= 65 && rr >= 2.0 && risk <= 82 && chaseLabel !== "🔴 已錯過/不追") {
+    actionLabel = "🟢 可直接開單";
+  } else if (openScore < 68 || risk > 88 || rr < 1.6) {
+    actionLabel = "🔴 不開";
+  }
+
+  return {
+    r,
+    sig,
+    sideLabel,
+    sideText,
+    price,
+    openScore,
+    entryQuality,
+    rr,
+    successProbability,
+    signalStrength,
+    risk,
+    signalAgeMin: 0,
+    chaseLabel,
+    actionLabel,
+    tp1,
+    tp2,
+    sl,
+    source: "全市場快速掃描",
+  };
+}
+
+function DirectOpenBoard({ rows, timezone }: { rows: Row[]; timezone: string }) {
+  const { openItems, waitItems } = useMemo(() => {
+    const candidates = rows
+      .map(calcOpenCandidate)
+      .filter((x): x is OpenCandidate => Boolean(x))
+      .sort((a, b) => b.openScore - a.openScore || b.entryQuality - a.entryQuality || b.signalStrength - a.signalStrength);
+
+    const openItems = candidates
+      .filter((x) => x.actionLabel.includes("可直接"))
+      .slice(0, 8);
+    const waitItems = candidates
+      .filter((x) => !x.actionLabel.includes("可直接") && x.openScore >= 70 && x.signalStrength >= 68 && x.rr >= 1.6)
+      .slice(0, 8);
+    return { openItems, waitItems };
+  }, [rows]);
+
+  const renderCard = (x: OpenCandidate) => {
+    const tone = x.sideText === "BUY" ? "text-bull" : "text-bear";
+    return (
+      <Link key={`${x.r.symbol}-${x.sideText}`} to="/symbol/$symbol" params={{ symbol: x.r.symbol }} className="rounded-md border border-border bg-background/60 p-3 hover:bg-accent/30 transition-colors">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="font-semibold text-foreground">{x.r.symbol}</div>
+            <div className={`mt-1 font-semibold ${tone}`}>{x.sideLabel} {x.sideText} · {x.actionLabel}</div>
+            <div className="mt-1 text-muted-foreground">{x.chaseLabel} · {x.source}</div>
+          </div>
+          <div className="text-right tabular-nums">
+            <div className="text-lg font-semibold text-primary">{x.openScore}</div>
+            <div className="text-muted-foreground">Open Score</div>
+          </div>
+        </div>
+        <div className="grid grid-cols-4 gap-2 mt-3 text-muted-foreground">
+          <div>Signal <span className="text-foreground tabular-nums">{Math.round(x.signalStrength)}</span></div>
+          <div>Entry <span className="text-foreground tabular-nums">{x.entryQuality}</span></div>
+          <div>RR <span className="text-foreground tabular-nums">{x.rr}R</span></div>
+          <div>成功率 <span className="text-foreground tabular-nums">{x.successProbability}%</span></div>
+        </div>
+        <div className="grid grid-cols-4 gap-2 mt-2 text-muted-foreground">
+          <div>現價 <span className="text-foreground tabular-nums">{fmtPrice(x.price)}</span></div>
+          <div>TP1 <span className="text-foreground tabular-nums">{fmtPrice(x.tp1)}</span></div>
+          <div>TP2 <span className="text-foreground tabular-nums">{fmtPrice(x.tp2)}</span></div>
+          <div>SL <span className="text-foreground tabular-nums">{fmtPrice(x.sl)}</span></div>
+        </div>
+        <div className="mt-2 text-muted-foreground">Risk {Math.round(x.risk)} · Funding {x.r.funding ? (parseFloat(x.r.funding) * 100).toFixed(4) + "%" : "—"} · {formatSignalTimeOnly(Date.now(), timezone)}</div>
+      </Link>
+    );
+  };
+
+  return (
+    <section className="rounded-lg border border-emerald-500/35 bg-emerald-500/5 p-3 mb-4">
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
+        <div>
+          <h2 className="text-sm font-medium">⭐ 可直接開單｜Open Score 排行</h2>
+          <p className="text-xs text-muted-foreground mt-1">放寬版門檻：Open ≥ 80、Signal ≥ 75、Entry ≥ 65、RR ≥ 2.0、Risk ≤ 82。這區是首頁最優先看的開單候選。</p>
+        </div>
+        <div className="text-xs text-muted-foreground text-right">更新 {formatSignalDateTime(Date.now(), timezone)}</div>
+      </div>
+      {openItems.length === 0 ? (
+        <div className="text-xs text-muted-foreground py-3 text-center">目前沒有達到「可直接開單」門檻的標的；可看下方等回踩與 Pump Radar。</div>
+      ) : (
+        <div className="grid md:grid-cols-2 gap-2 text-xs">{openItems.map(renderCard)}</div>
+      )}
+
+      <div className="mt-4 pt-3 border-t border-border/70">
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <h3 className="text-sm font-medium">🟡 等回踩 / 等反彈</h3>
+          <span className="text-xs text-muted-foreground">Open 70~79 或 Entry 位置不佳</span>
+        </div>
+        {waitItems.length === 0 ? (
+          <div className="text-xs text-muted-foreground py-2 text-center">目前沒有值得等待回踩/反彈的候選。</div>
+        ) : (
+          <div className="grid md:grid-cols-2 gap-2 text-xs">{waitItems.map(renderCard)}</div>
+        )}
+      </div>
+    </section>
+  );
+}
 
 
 function PumpRadar({ rows, timezone }: { rows: Row[]; timezone: string }) {
