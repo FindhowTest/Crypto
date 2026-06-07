@@ -91,6 +91,7 @@ function Index() {
           </h1>
           <nav className="flex items-center gap-3 text-sm text-muted-foreground">
             <Link to="/" className="hover:text-foreground" activeOptions={{ exact: true }} activeProps={{ className: "text-foreground" }}>合約</Link>
+            <Link to="/tw-stocks" className="hover:text-foreground" activeProps={{ className: "text-foreground" }}>台股</Link>
             <Link to="/stocks/aapl" className="hover:text-foreground" activeProps={{ className: "text-foreground" }}>AAPL</Link>
             <Link to="/strategy-lab" className="hover:text-foreground" activeProps={{ className: "text-foreground" }}>Strategy Lab</Link>
           </nav>
