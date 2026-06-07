@@ -67,9 +67,9 @@ export type TwSectorFlow = {
   leaders: TwStockRow[];
 };
 
-const TWSE_DAY_ALL = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL";
-const TPEX_DAY_ALL = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes";
-const TWSE_INSTITUTION = "https://openapi.twse.com.tw/v1/exchangeReport/TWT38U";
+const TWSE_DAY_ALL = "/api/twse/stocks";
+const TPEX_DAY_ALL = "/api/tpex/stocks";
+const TWSE_INSTITUTION = "/api/twse/institutions";
 
 export function toNumber(value: unknown): number {
   if (value == null) return 0;
