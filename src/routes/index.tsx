@@ -5,6 +5,7 @@ import { fullMarketTickerSignal, pumpRadarSignal } from "@/lib/signal";
 import { autoRecordLiveTickerSignal, getSignals, type SignalRecord } from "@/lib/signalHistory";
 import { TIMEZONE_OPTIONS, formatSignalDateTime, formatSignalTimeOnly, getSelectedTimezone, setSelectedTimezone } from "@/lib/timezone";
 import { formatLifecycleDuration, getLifecycleStageMeta, updateRadarLifecycles, type RadarLifecycleState } from "@/lib/radarLifecycle";
+import { calculatePredictiveRadar, updatePredictiveSnapshots, type PredictiveRadarResult } from "@/lib/predictiveRadar";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -44,6 +45,18 @@ function Index() {
         const data = t24
           .filter((t) => t.symbol.endsWith("USDT"))
           .map((t) => ({ ...t, funding: fundingMap.get(t.symbol) }));
+        const btc = data.find((t) => t.symbol === "BTCUSDT");
+        const btcChangePct = btc ? parseFloat(btc.priceChangePercent) : 0;
+        updatePredictiveSnapshots(data.map((t) => ({
+          symbol: t.symbol,
+          lastPrice: t.lastPrice,
+          priceChangePercent: t.priceChangePercent,
+          quoteVolume: t.quoteVolume,
+          highPrice: t.highPrice,
+          lowPrice: t.lowPrice,
+          funding: t.funding,
+          btcChangePct,
+        })));
         setRows(data);
         setLoading(false);
         setErr(null);
@@ -120,6 +133,7 @@ function Index() {
           USDT-M 永續合約 · {filtered.length} 個 · 每 5 秒掃描 · 訊號時區：{timezone}
         </div>
         <RadarLifecycleMarquee rows={rows} timezone={timezone} />
+        <PredictiveRadarBoard rows={rows} timezone={timezone} />
         <DirectOpenBoard rows={rows} timezone={timezone} />
         <PumpRadar rows={rows} timezone={timezone} />
         <LiveSignalBoard rows={rows} timezone={timezone} />
@@ -395,6 +409,118 @@ function calcOpenCandidate(r: Row): OpenCandidate | null {
     sl,
     source: "全市場快速掃描",
   };
+}
+
+
+function PredictiveRadarBoard({ rows, timezone }: { rows: Row[]; timezone: string }) {
+  const items = useMemo(() => {
+    const btc = rows.find((r) => r.symbol === "BTCUSDT");
+    const btcChangePct = btc ? parseFloat(btc.priceChangePercent) : 0;
+    return rows
+      .map((r) =>
+        calculatePredictiveRadar({
+          symbol: r.symbol,
+          lastPrice: r.lastPrice,
+          priceChangePercent: r.priceChangePercent,
+          quoteVolume: r.quoteVolume,
+          highPrice: r.highPrice,
+          lowPrice: r.lowPrice,
+          funding: r.funding,
+          btcChangePct,
+        }),
+      )
+      .filter((x): x is PredictiveRadarResult => Boolean(x))
+      .filter((x) => x.potentialScore >= 55 || x.setupScore >= 60 || x.stage !== "WATCH")
+      .sort((a, b) => {
+        const stageWeight = { ENTRY: 4, SETUP: 3, WATCH: 2, FADING: 1 } as Record<string, number>;
+        return (stageWeight[b.stage] ?? 0) - (stageWeight[a.stage] ?? 0) || b.potentialScore - a.potentialScore || b.momentumScore - a.momentumScore;
+      })
+      .slice(0, 18);
+  }, [rows]);
+
+  const watchItems = items.filter((x) => x.stage === "WATCH").slice(0, 6);
+  const setupItems = items.filter((x) => x.stage === "SETUP").slice(0, 6);
+  const entryItems = items.filter((x) => x.stage === "ENTRY").slice(0, 6);
+  const fadingItems = items.filter((x) => x.stage === "FADING" && x.potentialScore >= 60).slice(0, 4);
+
+  const renderPredictiveCard = (x: PredictiveRadarResult) => {
+    const tone =
+      x.stage === "ENTRY"
+        ? "text-bull"
+        : x.stage === "SETUP"
+          ? "text-primary"
+          : x.stage === "FADING"
+            ? "text-bear"
+            : "text-muted-foreground";
+    return (
+      <Link key={`${x.symbol}-${x.stage}`} to="/symbol/$symbol" params={{ symbol: x.symbol }} className="rounded-md border border-border bg-background/60 p-3 hover:bg-accent/30 transition-colors">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="font-semibold text-foreground">{x.symbol}</div>
+            <div className={`mt-1 font-semibold ${tone}`}>{x.stageLabel}</div>
+            <div className="mt-1 text-muted-foreground">{x.actionHint}</div>
+          </div>
+          <div className="text-right tabular-nums">
+            <div className={`text-lg font-semibold ${tone}`}>{x.potentialScore}</div>
+            <div className="text-muted-foreground">Potential</div>
+          </div>
+        </div>
+        <div className="grid grid-cols-3 gap-2 mt-3 text-muted-foreground">
+          <div>Current <span className="text-foreground tabular-nums">{x.currentScore}</span></div>
+          <div>Momentum <span className="text-foreground tabular-nums">{x.momentumScore}</span></div>
+          <div>Setup <span className="text-foreground tabular-nums">{x.setupScore}</span></div>
+        </div>
+        <div className="grid grid-cols-3 gap-2 mt-2 text-muted-foreground">
+          <div>現價 <span className="text-foreground tabular-nums">{fmtPrice(x.price)}</span></div>
+          <div>突破 <span className="text-foreground tabular-nums">{x.breakoutPrice ? fmtPrice(x.breakoutPrice) : "—"}</span></div>
+          <div>失效 <span className="text-foreground tabular-nums">{x.invalidPrice ? fmtPrice(x.invalidPrice) : "—"}</span></div>
+        </div>
+        <div className="mt-2 text-muted-foreground">
+          RS {x.relativeStrength >= 0 ? "+" : ""}{x.relativeStrength.toFixed(1)}% · 量變化 {x.volumeDeltaPct >= 0 ? "+" : ""}{x.volumeDeltaPct.toFixed(1)}% · 區間 {x.rangePosition}% {x.rr ? `· RR ${x.rr}R` : ""}
+        </div>
+        {x.warnings.length > 0 && <div className="mt-2 text-bear">{x.warnings[0]}</div>}
+      </Link>
+    );
+  };
+
+  return (
+    <section className="rounded-lg border border-sky-500/35 bg-sky-500/5 p-3 mb-4">
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
+        <div>
+          <h2 className="text-sm font-medium">👀 Predictive Radar｜提早關注 → Setup → Entry</h2>
+          <p className="text-xs text-muted-foreground mt-1">
+            這區不是單純找已經最強的幣，而是拆成 Current / Momentum / Potential。Potential 高只代表提早關注；Setup 才開始看突破位與失效位；真正下單仍看 ⭐ 可直接開單。
+          </p>
+        </div>
+        <div className="text-right text-xs text-muted-foreground">
+          <div>掃描：{rows.length} 個 USDT 永續</div>
+          <div>更新：{formatSignalTimeOnly(Date.now(), timezone)}</div>
+        </div>
+      </div>
+
+      <div className="grid xl:grid-cols-3 gap-3 text-xs">
+        <div className="rounded-md border border-border bg-background/35 p-2">
+          <div className="font-medium mb-2">👀 Watchlist｜早期觀察</div>
+          {watchItems.length === 0 ? <div className="text-muted-foreground py-3 text-center">目前沒有早期觀察標的。</div> : <div className="grid gap-2">{watchItems.map(renderPredictiveCard)}</div>}
+        </div>
+        <div className="rounded-md border border-border bg-background/35 p-2">
+          <div className="font-medium mb-2">🚀 Setup｜準備突破/發酵</div>
+          {setupItems.length === 0 ? <div className="text-muted-foreground py-3 text-center">目前沒有進入 Setup 的標的。</div> : <div className="grid gap-2">{setupItems.map(renderPredictiveCard)}</div>}
+        </div>
+        <div className="rounded-md border border-border bg-background/35 p-2">
+          <div className="font-medium mb-2">⭐ Entry Candidate｜接近可開單</div>
+          {entryItems.length === 0 ? <div className="text-muted-foreground py-3 text-center">目前沒有接近 Entry 的預測標的。</div> : <div className="grid gap-2">{entryItems.map(renderPredictiveCard)}</div>}
+        </div>
+      </div>
+
+      {fadingItems.length > 0 && (
+        <div className="mt-3 pt-3 border-t border-border/70">
+          <div className="font-medium text-sm mb-2">⚠ 轉弱 / 可能已晚</div>
+          <div className="grid md:grid-cols-2 xl:grid-cols-4 gap-2 text-xs">{fadingItems.map(renderPredictiveCard)}</div>
+        </div>
+      )}
+    </section>
+  );
 }
 
 function DirectOpenBoard({ rows, timezone }: { rows: Row[]; timezone: string }) {
