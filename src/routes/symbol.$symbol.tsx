@@ -10,6 +10,7 @@ import { buildTradingSignal, type TradingSignal } from "@/lib/signal";
 import { buildEntryDecision, buildEntryDecisionFromRecord, buildPositionPlan, type EntryDecision, type PositionPlan } from "@/lib/position";
 import { autoRecordStrongSignal, calcSignalReturnPct, getSignals, makeSignalRecord, upsertSignal, type SignalRecord } from "@/lib/signalHistory";
 import { generateHistoricalSignals, summarizeHistoricalSignals, type BacktestSummary } from "@/lib/backtestSignal";
+import { analyzeMarketStructure, type MarketStructureResult } from "@/lib/marketStructure";
 
 export const Route = createFileRoute("/symbol/$symbol")({
   head: ({ params }) => ({
@@ -585,6 +586,7 @@ function alignToCandleTime(ts: number, interval: string): UTCTimestamp {
 function KlineChart({ symbol, interval }: { symbol: string; interval: Interval }) {
   const ref = useRef<HTMLDivElement>(null);
   const [summary, setSummary] = useState<BacktestSummary | null>(null);
+  const [structure, setStructure] = useState<MarketStructureResult | null>(null);
   useEffect(() => {
     if (!ref.current) return;
     const chart: IChartApi = createChart(ref.current, {
@@ -599,6 +601,8 @@ function KlineChart({ symbol, interval }: { symbol: string; interval: Interval }
     const candles: ISeriesApi<"Candlestick"> = chart.addSeries(CandlestickSeries, {
       upColor: "#22c55e", downColor: "#ef4444", borderVisible: false, wickUpColor: "#22c55e", wickDownColor: "#ef4444",
     });
+    const channelUpper = chart.addSeries(LineSeries, { color: "#60a5fa", lineWidth: 1, lineStyle: 2 as any, title: "通道上緣" });
+    const channelLower = chart.addSeries(LineSeries, { color: "#60a5fa", lineWidth: 1, lineStyle: 2 as any, title: "通道下緣" });
     const vol: ISeriesApi<"Histogram"> = chart.addSeries(HistogramSeries, {
       priceFormat: { type: "volume" }, priceScaleId: "",
     });
@@ -615,6 +619,26 @@ function KlineChart({ symbol, interval }: { symbol: string; interval: Interval }
       vol.setData(ks.map((k) => ({ time: (k.openTime / 1000) as UTCTimestamp, value: k.volume, color: k.close >= k.open ? "rgba(34,197,94,0.5)" : "rgba(239,68,68,0.5)" })));
       const historicalSignals = generateHistoricalSignals(ks, interval);
       setSummary(summarizeHistoricalSignals(historicalSignals));
+      const ms = analyzeMarketStructure(ks, 180);
+      setStructure(ms);
+      const firstCandleTime = (ks[0]?.openTime / 1000) as UTCTimestamp;
+      const lastCandleTime = (ks[ks.length - 1]?.openTime / 1000) as UTCTimestamp;
+      const priceLines: any[] = [];
+      const addPriceLine = (price: number | undefined, color: string, title: string, style: number = 2) => {
+        if (!price || !Number.isFinite(price)) return;
+        priceLines.push(candles.createPriceLine({ price, color, lineWidth: 1, lineStyle: style as any, axisLabelVisible: true, title } as any));
+      };
+      addPriceLine(ms.profile.poc, "#f59e0b", "POC 交易密集價", 0);
+      addPriceLine(ms.profile.vah, "#eab308", "VAH 密集區上緣");
+      addPriceLine(ms.profile.val, "#eab308", "VAL 密集區下緣");
+      for (const z of ms.supports.slice(0, 2)) addPriceLine(z.price, "#22c55e", `支撐 ${z.touches ?? ""}`);
+      for (const z of ms.resistances.slice(0, 2)) addPriceLine(z.price, "#ef4444", `阻力 ${z.touches ?? ""}`);
+      if (ms.channel.upperStart && ms.channel.upperEnd && Number.isFinite(ms.channel.upperStart) && Number.isFinite(ms.channel.upperEnd)) {
+        channelUpper.setData([{ time: firstCandleTime, value: ms.channel.upperStart }, { time: lastCandleTime, value: ms.channel.upperEnd }]);
+      }
+      if (ms.channel.lowerStart && ms.channel.lowerEnd && Number.isFinite(ms.channel.lowerStart) && Number.isFinite(ms.channel.lowerEnd)) {
+        channelLower.setData([{ time: firstCandleTime, value: ms.channel.lowerStart }, { time: lastCandleTime, value: ms.channel.lowerEnd }]);
+      }
 
       const applyMarkers = () => {
         const firstTime = ks[0]?.openTime ?? 0;
@@ -669,9 +693,43 @@ function KlineChart({ symbol, interval }: { symbol: string; interval: Interval }
         <SignalMetric label="平均順向幅度" value={summary ? `${summary.avgReturn.toFixed(2)}%` : "—"} />
         <SignalMetric label="最近訊號" value={summary?.lastSignal ? `${summary.lastSignal.side} ${summary.lastSignal.grade}` : "—"} />
       </div>
+      {structure && <MarketStructurePanel structure={structure} />}
       <p className="mt-2 text-[11px] text-muted-foreground leading-relaxed">
-        圖上的 BUY/SELL 是「歷史回測標記」：只使用該根 K 線以前的價格與量能計算，模擬當時訊號出現後下一根開盤可考慮進場。LIVE 標記則是你實際瀏覽時系統自動/手動記錄的即時訊號，可到 Strategy Lab 查看後續 15m/1h/4h/24h 結果。
+        圖上的 BUY/SELL 是「歷史回測標記」：只使用該根 K 線以前的價格與量能計算。新增圖層包含 POC/VAH/VAL 交易密集區、強支撐/阻力，以及目前週期的上升/下降通道，可協助判斷是否已追高/追空。
       </p>
+    </div>
+  );
+}
+
+function MarketStructurePanel({ structure }: { structure: MarketStructureResult }) {
+  const locText = structure.location === "ABOVE_VALUE" ? "站上密集區" : structure.location === "BELOW_VALUE" ? "跌破密集區" : "密集區內震盪";
+  const locTone = structure.location === "ABOVE_VALUE" ? "text-bull" : structure.location === "BELOW_VALUE" ? "text-bear" : "text-muted-foreground";
+  return (
+    <div className="mt-3 rounded-lg border border-border bg-background/40 p-3">
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
+        <div>
+          <div className="text-xs font-medium text-foreground">📊 結構圖層 / 交易密集區</div>
+          <div className="text-[11px] text-muted-foreground mt-1">{structure.summary}</div>
+        </div>
+        <div className={`text-xs font-semibold ${locTone}`}>{locText}</div>
+      </div>
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-2 text-xs">
+        <SignalMetric label="POC" value={fmtPrice(structure.profile.poc)} />
+        <SignalMetric label="VAH" value={fmtPrice(structure.profile.vah)} />
+        <SignalMetric label="VAL" value={fmtPrice(structure.profile.val)} />
+        <SignalMetric label="通道" value={`${structure.channel.label} ${structure.channel.quality}%`} />
+        <SignalMetric label="突破分" value={`${structure.breakoutScore}`} />
+        <SignalMetric label="跌破分" value={`${structure.breakdownScore}`} />
+        <SignalMetric label="近支撐" value={structure.nearSupport ? fmtPrice(structure.nearSupport.price) : "—"} />
+        <SignalMetric label="近阻力" value={structure.nearResistance ? fmtPrice(structure.nearResistance.price) : "—"} />
+        <SignalMetric label="最強支撐" value={structure.supports[0] ? `${fmtPrice(structure.supports[0].price)} / ${Math.round(structure.supports[0].strength)}` : "—"} />
+        <SignalMetric label="最強阻力" value={structure.resistances[0] ? `${fmtPrice(structure.resistances[0].price)} / ${Math.round(structure.resistances[0].strength)}` : "—"} />
+      </div>
+      {structure.warnings.length > 0 && (
+        <div className="mt-3 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-[11px] text-muted-foreground">
+          {structure.warnings.slice(0, 3).map((w) => <div key={w}>⚠ {w}</div>)}
+        </div>
+      )}
     </div>
   );
 }
