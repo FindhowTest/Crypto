@@ -76,24 +76,19 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   head: () => ({
     meta: [
       { charSet: "utf-8" },
-      { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
-      { title: "Crypto Heartbeat Pro" },
-      { name: "description", content: "All Binance Prices retrieves real-time cryptocurrency and stock data from Binance." },
-      { name: "author", content: "Crypto Heartbeat Pro" },
-      { name: "theme-color", content: "#020617" },
-      { name: "mobile-web-app-capable", content: "yes" },
+      { name: "viewport", content: "width=device-width, initial-scale=1" },
+      { title: "Hunter AI V19" },
+      { name: "description", content: "Predictive crypto trading dashboard with BTC regime, sector rotation, early radar and trade plans." },
+      { name: "author", content: "Hunter AI" },
+      { name: "theme-color", content: "#0f172a" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
-      { name: "apple-mobile-web-app-title", content: "CryptoBeat" },
-      { property: "og:title", content: "Crypto Heartbeat Pro" },
-      { property: "og:description", content: "All Binance Prices retrieves real-time cryptocurrency and stock data from Binance." },
+      { name: "apple-mobile-web-app-title", content: "Hunter AI" },
+      { property: "og:title", content: "Hunter AI V19" },
+      { property: "og:description", content: "Predictive crypto trading dashboard." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
       { name: "twitter:site", content: "@Lovable" },
-      { name: "twitter:title", content: "Crypto Heartbeat Pro" },
-      { name: "twitter:description", content: "All Binance Prices retrieves real-time cryptocurrency and stock data from Binance." },
-      { property: "og:image", content: "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/61dad248-d666-4614-9fdd-0602c2ad9dff/id-preview-26caa61b--2b9cbaee-c5fd-44db-9aae-f469c38363e6.lovable.app-1780663404716.png" },
-      { name: "twitter:image", content: "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/61dad248-d666-4614-9fdd-0602c2ad9dff/id-preview-26caa61b--2b9cbaee-c5fd-44db-9aae-f469c38363e6.lovable.app-1780663404716.png" },
     ],
     links: [
       {
@@ -105,14 +100,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         href: "/manifest.webmanifest",
       },
       {
-        rel: "icon",
-        type: "image/png",
-        sizes: "192x192",
-        href: "/icons/icon-192.png",
-      },
-      {
         rel: "apple-touch-icon",
-        href: "/icons/icon-192.png",
+        href: "/icons/apple-touch-icon.png",
       },
     ],
   }),
@@ -130,19 +119,6 @@ function RootShell({ children }: { children: ReactNode }) {
       </head>
       <body>
         {children}
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `
-              if ('serviceWorker' in navigator) {
-                window.addEventListener('load', function () {
-                  navigator.serviceWorker.register('/sw.js').catch(function (error) {
-                    console.warn('Service worker registration failed:', error);
-                  });
-                });
-              }
-            `,
-          }}
-        />
         <Scripts />
       </body>
     </html>
@@ -151,6 +127,20 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+
+    const register = async () => {
+      try {
+        await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+      } catch (error) {
+        console.warn("Service worker registration failed", error);
+      }
+    };
+
+    register();
+  }, []);
 
   return (
     <QueryClientProvider client={queryClient}>

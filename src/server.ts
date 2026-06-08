@@ -9,68 +9,6 @@ type ServerEntry = {
 
 let serverEntryPromise: Promise<ServerEntry> | undefined;
 
-const TW_PROXY_TARGETS: Record<string, string> = {
-  "/api/twse/stocks": "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL",
-  "/api/tpex/stocks": "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes",
-  "/api/twse/institutions": "https://openapi.twse.com.tw/v1/exchangeReport/TWT38U",
-};
-
-function jsonResponse(data: unknown, init?: ResponseInit) {
-  const headers = new Headers(init?.headers);
-  headers.set("content-type", "application/json; charset=utf-8");
-  headers.set("access-control-allow-origin", "*");
-  headers.set("cache-control", "public, max-age=180, s-maxage=300");
-  return new Response(JSON.stringify(data), { ...init, headers });
-}
-
-async function handleTwProxy(request: Request): Promise<Response | undefined> {
-  const url = new URL(request.url);
-  const target = TW_PROXY_TARGETS[url.pathname];
-  if (!target) return undefined;
-
-  if (request.method === "OPTIONS") {
-    return new Response(null, {
-      status: 204,
-      headers: {
-        "access-control-allow-origin": "*",
-        "access-control-allow-methods": "GET, OPTIONS",
-        "access-control-allow-headers": "content-type",
-        "access-control-max-age": "86400",
-      },
-    });
-  }
-
-  if (request.method !== "GET") {
-    return jsonResponse({ error: "Method not allowed" }, { status: 405 });
-  }
-
-  try {
-    const upstream = await fetch(target, {
-      headers: {
-        accept: "application/json,text/plain,*/*",
-        "user-agent": "Mozilla/5.0 CryptoHunterAI/1.0",
-      },
-    });
-
-    const text = await upstream.text();
-    if (!upstream.ok) {
-      return jsonResponse(
-        { error: "TW data source failed", status: upstream.status, body: text.slice(0, 500) },
-        { status: upstream.status },
-      );
-    }
-
-    try {
-      return jsonResponse(JSON.parse(text));
-    } catch {
-      return jsonResponse({ error: "TW data source returned non-json", body: text.slice(0, 500) }, { status: 502 });
-    }
-  } catch (error) {
-    return jsonResponse({ error: error instanceof Error ? error.message : String(error) }, { status: 502 });
-  }
-}
-
-
 async function getServerEntry(): Promise<ServerEntry> {
   if (!serverEntryPromise) {
     serverEntryPromise = import("@tanstack/react-start/server-entry").then(
@@ -101,9 +39,6 @@ async function normalizeCatastrophicSsrResponse(response: Response): Promise<Res
 
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
-    const twProxyResponse = await handleTwProxy(request);
-    if (twProxyResponse) return twProxyResponse;
-
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);

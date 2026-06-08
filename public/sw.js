@@ -1,54 +1,44 @@
-const CACHE_NAME = "crypto-heartbeat-pro-pwa-v1";
-const APP_SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
+const CACHE_NAME = 'hunter-ai-v19-pwa-v1';
+const APP_SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
-self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).catch(() => undefined)
-  );
+self.addEventListener('install', (event) => {
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).catch(() => undefined));
   self.skipWaiting();
 });
 
-self.addEventListener("activate", (event) => {
+self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)))
-    )
+    caches.keys().then((keys) => Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))))
   );
   self.clients.claim();
 });
 
-self.addEventListener("fetch", (event) => {
-  const request = event.request;
-  const url = new URL(request.url);
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  const url = new URL(req.url);
 
-  if (request.method !== "GET") return;
+  if (req.method !== 'GET') return;
 
-  // Do not cache live Binance / API data. Always keep trading data fresh.
-  if (url.hostname.includes("binance") || url.pathname.includes("/api/")) {
-    event.respondWith(fetch(request));
+  // Never cache live/API requests. This avoids stale trading data and Response clone issues.
+  if (url.pathname.startsWith('/api/') || url.hostname.includes('binance')) {
+    event.respondWith(fetch(req));
     return;
   }
 
-  // Navigation fallback: network first, then cached app shell.
-  if (request.mode === "navigate") {
-    event.respondWith(
-      fetch(request).catch(() => caches.match("/")).then((response) => response || fetch(request))
-    );
-    return;
-  }
-
-  // Static assets: stale-while-revalidate.
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const fetchPromise = fetch(request)
-        .then((response) => {
-          if (response && response.status === 200) {
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, response.clone()));
-          }
-          return response;
-        })
-        .catch(() => cached);
-      return cached || fetchPromise;
-    })
+    fetch(req)
+      .then((res) => {
+        const copy = res.clone();
+        if (res.ok && (req.mode === 'navigate' || url.origin === self.location.origin)) {
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => undefined);
+        }
+        return res;
+      })
+      .catch(async () => {
+        const cached = await caches.match(req);
+        if (cached) return cached;
+        if (req.mode === 'navigate') return caches.match('/');
+        return new Response('', { status: 503, statusText: 'Offline' });
+      })
   );
 });

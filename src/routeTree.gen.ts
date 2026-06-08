@@ -9,103 +9,38 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as TwStocksRouteImport } from './routes/tw-stocks'
-import { Route as StrategyLabRouteImport } from './routes/strategy-lab'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as SymbolSymbolRouteImport } from './routes/symbol.$symbol'
-import { Route as StocksAaplRouteImport } from './routes/stocks.aapl'
 
-const TwStocksRoute = TwStocksRouteImport.update({
-  id: '/tw-stocks',
-  path: '/tw-stocks',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const StrategyLabRoute = StrategyLabRouteImport.update({
-  id: '/strategy-lab',
-  path: '/strategy-lab',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SymbolSymbolRoute = SymbolSymbolRouteImport.update({
-  id: '/symbol/$symbol',
-  path: '/symbol/$symbol',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const StocksAaplRoute = StocksAaplRouteImport.update({
-  id: '/stocks/aapl',
-  path: '/stocks/aapl',
-  getParentRoute: () => rootRouteImport,
-} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/strategy-lab': typeof StrategyLabRoute
-  '/tw-stocks': typeof TwStocksRoute
-  '/stocks/aapl': typeof StocksAaplRoute
-  '/symbol/$symbol': typeof SymbolSymbolRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/strategy-lab': typeof StrategyLabRoute
-  '/tw-stocks': typeof TwStocksRoute
-  '/stocks/aapl': typeof StocksAaplRoute
-  '/symbol/$symbol': typeof SymbolSymbolRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/strategy-lab': typeof StrategyLabRoute
-  '/tw-stocks': typeof TwStocksRoute
-  '/stocks/aapl': typeof StocksAaplRoute
-  '/symbol/$symbol': typeof SymbolSymbolRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths:
-    | '/'
-    | '/strategy-lab'
-    | '/tw-stocks'
-    | '/stocks/aapl'
-    | '/symbol/$symbol'
+  fullPaths: '/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/strategy-lab' | '/tw-stocks' | '/stocks/aapl' | '/symbol/$symbol'
-  id:
-    | '__root__'
-    | '/'
-    | '/strategy-lab'
-    | '/tw-stocks'
-    | '/stocks/aapl'
-    | '/symbol/$symbol'
+  to: '/'
+  id: '__root__' | '/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  StrategyLabRoute: typeof StrategyLabRoute
-  TwStocksRoute: typeof TwStocksRoute
-  StocksAaplRoute: typeof StocksAaplRoute
-  SymbolSymbolRoute: typeof SymbolSymbolRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/tw-stocks': {
-      id: '/tw-stocks'
-      path: '/tw-stocks'
-      fullPath: '/tw-stocks'
-      preLoaderRoute: typeof TwStocksRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/strategy-lab': {
-      id: '/strategy-lab'
-      path: '/strategy-lab'
-      fullPath: '/strategy-lab'
-      preLoaderRoute: typeof StrategyLabRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/': {
       id: '/'
       path: '/'
@@ -113,29 +48,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/symbol/$symbol': {
-      id: '/symbol/$symbol'
-      path: '/symbol/$symbol'
-      fullPath: '/symbol/$symbol'
-      preLoaderRoute: typeof SymbolSymbolRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/stocks/aapl': {
-      id: '/stocks/aapl'
-      path: '/stocks/aapl'
-      fullPath: '/stocks/aapl'
-      preLoaderRoute: typeof StocksAaplRouteImport
-      parentRoute: typeof rootRouteImport
-    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  StrategyLabRoute: StrategyLabRoute,
-  TwStocksRoute: TwStocksRoute,
-  StocksAaplRoute: StocksAaplRoute,
-  SymbolSymbolRoute: SymbolSymbolRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
