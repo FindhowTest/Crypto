@@ -3,8 +3,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { getAllPremiumIndex, getAllTickers24h } from "./binance";
 import { buildSnapshots, computeEarly, computeMomentum, computeNms, computePotential,
-  classifyState, predictTransition, rollupSectors, type CoinSnapshot,
-  type EarlyComponents, type CoinState, type Transition, type SectorRollup } from "./engines/scoring";
+  classifyState, predictTransition, rollupSectors, buildTradeDecision, type CoinSnapshot,
+  type EarlyComponents, type CoinState, type Transition, type SectorRollup, type TradeDecision } from "./engines/scoring";
 import { computeBtcRegime, type BtcRegime } from "./engines/regime";
 
 export interface CoinRow {
@@ -15,6 +15,7 @@ export interface CoinRow {
   early: number;
   state: CoinState;
   transitions: Transition[];
+  decision: TradeDecision;
   prevEarly?: number;
 }
 
@@ -69,7 +70,7 @@ async function fetchMarketView(): Promise<MarketView> {
   const btcCur = snaps.find(s => s.symbol === "BTCUSDT");
   const btcPrev = findPrior("BTCUSDT", 5 * 60_000);
 
-  const rows: CoinRow[] = snaps.map(snap => {
+  const baseRows = snaps.map(snap => {
     const prev = findPrior(snap.symbol, 5 * 60_000);
     const prev15 = findPrior(snap.symbol, 15 * 60_000);
     const nms = computeNms({ cur: snap, prev, prev15, btcCur, btcPrev });
@@ -85,7 +86,17 @@ async function fetchMarketView(): Promise<MarketView> {
     return { snap, nms, momentum, potential, early, state, transitions, prevEarly };
   });
 
-  const sectors = rollupSectors(rows);
+  const sectors = rollupSectors(baseRows);
+  const sectorRank = new Map(sectors.map(s => [s.sector, s.rank]));
+  const rows: CoinRow[] = baseRows.map(row => ({
+    ...row,
+    decision: buildTradeDecision({
+      ...row,
+      regime: regime.regime,
+      btcCur,
+      sectorRank: sectorRank.get(row.snap.sector),
+    }),
+  }));
   return { regime, rows, sectors, updatedAt: Date.now() };
 }
 

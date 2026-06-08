@@ -1,0 +1,138 @@
+import { cn } from "@/lib/utils";
+import type { CoinRow } from "@/lib/market-view";
+import type { TradeAction, TradeGrade } from "@/lib/engines/scoring";
+
+const GRADE_STYLE: Record<TradeGrade, string> = {
+  "A+": "bg-primary text-primary-foreground glow-hunter",
+  "A": "bg-primary/80 text-primary-foreground",
+  "B": "bg-warn/15 text-[color:var(--warn)]",
+  "C": "bg-muted text-muted-foreground",
+  "D": "bg-bear/10 text-bear",
+};
+
+const ACTION_META: Record<TradeAction, { title: string; desc: string; empty: string }> = {
+  "ENTRY NOW": {
+    title: "⭐ Entry Now · 懶人可開單",
+    desc: "只列 A / A+，代表大盤風險、個幣強度、轉換機率都通過。仍需依 Entry / SL / TP 控倉。",
+    empty: "目前沒有 A 級以上可直接開單標的。",
+  },
+  "SETUP": {
+    title: "🚀 Setup · 準備開單",
+    desc: "條件正在形成，等突破 / 回踩 / Entry 計畫出現，不要急著市價追。",
+    empty: "目前沒有明確 Setup。",
+  },
+  "WATCHLIST": {
+    title: "👀 Watchlist · 只觀察",
+    desc: "有潛力但資金或共振還不夠，放著追蹤即可。",
+    empty: "目前沒有值得觀察的新早期標的。",
+  },
+  "NO TRADE": {
+    title: "🔴 No Trade · 不碰",
+    desc: "弱化、逆風或分數不足的標的，不顯示在首頁主要區塊。",
+    empty: "—",
+  },
+};
+
+function fmtPct(n: number) {
+  return `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`;
+}
+
+function topRows(rows: CoinRow[], action: TradeAction, limit: number) {
+  return rows
+    .filter(r => r.decision.action === action)
+    .sort((a, b) => b.decision.finalScore - a.decision.finalScore)
+    .slice(0, limit);
+}
+
+export function LazyDecisionBoard({ rows, onSelect }: { rows: CoinRow[]; onSelect: (sym: string) => void }) {
+  const entries = topRows(rows, "ENTRY NOW", 6);
+  const setups = topRows(rows, "SETUP", 8);
+  const watch = topRows(rows, "WATCHLIST", 8);
+
+  return (
+    <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+      <DecisionColumn action="ENTRY NOW" rows={entries} onSelect={onSelect} />
+      <DecisionColumn action="SETUP" rows={setups} onSelect={onSelect} />
+      <DecisionColumn action="WATCHLIST" rows={watch} onSelect={onSelect} />
+    </div>
+  );
+}
+
+function DecisionColumn({ action, rows, onSelect }: { action: TradeAction; rows: CoinRow[]; onSelect: (sym: string) => void }) {
+  const meta = ACTION_META[action];
+  return (
+    <div className="rounded-xl border bg-card overflow-hidden">
+      <div className="px-5 py-4 border-b">
+        <h2 className="font-display text-xl font-semibold">{meta.title}</h2>
+        <p className="text-xs text-muted-foreground mt-1 leading-relaxed">{meta.desc}</p>
+      </div>
+      {rows.length === 0 ? (
+        <div className="p-6 text-sm text-muted-foreground text-center">{meta.empty}</div>
+      ) : (
+        <div className="divide-y divide-border/50">
+          {rows.map(r => <DecisionCard key={r.snap.symbol} row={r} onSelect={onSelect} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DecisionCard({ row, onSelect }: { row: CoinRow; onSelect: (sym: string) => void }) {
+  const d = row.decision;
+  const next = row.transitions[0];
+  const strong = d.grade === "A+" || d.grade === "A";
+  return (
+    <button
+      className="w-full text-left px-5 py-4 hover:bg-accent/25 transition-colors"
+      onClick={() => onSelect(row.snap.symbol)}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span className={cn("size-9 rounded-md grid place-items-center font-display font-bold text-sm", GRADE_STYLE[d.grade])}>
+              {d.grade}
+            </span>
+            <div>
+              <div className="font-mono font-bold truncate">{row.snap.base}</div>
+              <div className={cn("text-xs font-mono", row.snap.pctChange24h >= 0 ? "text-bull" : "text-bear")}>
+                {fmtPct(row.snap.pctChange24h)} · {row.snap.sector}
+              </div>
+            </div>
+          </div>
+        </div>
+        <div className="text-right font-mono">
+          <div className={cn("text-2xl font-bold", strong ? "text-primary" : "text-foreground")}>
+            {d.finalScore.toFixed(0)}
+          </div>
+          <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Trade</div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-4 gap-2 mt-4">
+        <Mini label="NMS" value={row.nms} />
+        <Mini label="Mom" value={row.momentum} />
+        <Mini label="RS" value={d.rsScore} highlight={d.inverseStrength} />
+        <Mini label="Early" value={row.early} />
+      </div>
+
+      <div className="mt-3 text-xs font-mono text-muted-foreground flex flex-wrap gap-x-3 gap-y-1">
+        <span>State <b className="text-foreground">{row.state}</b></span>
+        {next && <span>Next <b className="text-foreground">{next.to} {(next.prob * 100).toFixed(0)}%</b></span>}
+        {d.inverseStrength && <span className="text-primary">RS Override</span>}
+      </div>
+
+      <div className="mt-2 text-[11px] text-muted-foreground line-clamp-2">
+        {d.reasons.slice(0, 2).join(" · ")}
+      </div>
+    </button>
+  );
+}
+
+function Mini({ label, value, highlight }: { label: string; value: number; highlight?: boolean }) {
+  return (
+    <div className={cn("rounded-md bg-muted/40 px-2 py-2", highlight && "ring-1 ring-primary/50 bg-primary/10")}>
+      <div className="text-[9px] uppercase tracking-widest text-muted-foreground">{label}</div>
+      <div className={cn("font-mono text-sm font-semibold", highlight && "text-primary")}>{value.toFixed(0)}</div>
+    </div>
+  );
+}

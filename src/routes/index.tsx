@@ -4,6 +4,7 @@ import { useMarketView } from "@/lib/market-view";
 import { MarketCard } from "@/components/dashboard/MarketCard";
 import { SectorRotation } from "@/components/dashboard/SectorRotation";
 import { EarlyRadarTable } from "@/components/dashboard/EarlyRadarTable";
+import { LazyDecisionBoard } from "@/components/dashboard/LazyDecisionBoard";
 import { CoinDeepDive } from "@/components/dashboard/CoinDeepDive";
 import { TradePlansPanel } from "@/components/dashboard/TradePlansPanel";
 import { useTradePlans } from "@/lib/trade-hook";
@@ -11,9 +12,9 @@ import { useTradePlans } from "@/lib/trade-hook";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Hunter AI V19 — Predictive Trading System" },
+      { title: "Hunter AI V20 — Lazy Trade Decision" },
       { name: "description", content: "Predict the next move: BTC Regime, Sector Rotation, Early Radar, MTF alignment, transition probabilities — powered by Binance public data." },
-      { property: "og:title", content: "Hunter AI V19" },
+      { property: "og:title", content: "Hunter AI V20" },
       { property: "og:description", content: "Predictive trading system on Binance USDT-M futures." },
     ],
   }),
@@ -39,7 +40,7 @@ function Dashboard() {
               H
             </div>
             <div>
-              <div className="font-display text-lg font-bold tracking-tight">Hunter AI <span className="text-primary">V19</span></div>
+              <div className="font-display text-lg font-bold tracking-tight">Hunter AI <span className="text-primary">V20</span></div>
               <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Predictive Trading System</div>
             </div>
           </div>
@@ -61,6 +62,10 @@ function Dashboard() {
           <SectorRotation sectors={data?.sectors} />
         </div>
 
+        <LazyDecisionBoard rows={data?.rows ?? []} onSelect={setSelected} />
+
+        <TradePlansPanel plans={plans} isLoading={plansLoading} onSelect={setSelected} />
+
         <div className="grid grid-cols-1 lg:grid-cols-[1.6fr_1fr] gap-6">
           <EarlyRadarTable
             rows={data?.rows ?? []}
@@ -70,10 +75,8 @@ function Dashboard() {
           <CoinDeepDive row={selectedRow} />
         </div>
 
-        <TradePlansPanel plans={plans} isLoading={plansLoading} onSelect={setSelected} />
-
         <footer className="text-[10px] text-muted-foreground text-center pt-4 pb-8 font-mono">
-          Data: Binance USDT-M Futures public API · Polling 60s · NMS/Momentum acceleration improves after 2–3 polls
+          Data: Binance USDT-M Futures public API · Polling 60s · V20 lazy mode: Entry Now / Setup / Watchlist · BTC Regime is risk coefficient, RS Override allows inverse-strength coins
         </footer>
       </main>
     </div>

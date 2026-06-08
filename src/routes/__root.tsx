@@ -77,15 +77,14 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Hunter AI V19" },
-      { name: "description", content: "Predictive crypto trading dashboard with BTC regime, sector rotation, early radar and trade plans." },
-      { name: "author", content: "Hunter AI" },
-      { name: "theme-color", content: "#0f172a" },
+      { title: "Hunter AI V20" },
+      { name: "description", content: "Lazy predictive trading dashboard for Binance USDT-M futures" },
+      { name: "theme-color", content: "#f59e0b" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
-      { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
       { name: "apple-mobile-web-app-title", content: "Hunter AI" },
-      { property: "og:title", content: "Hunter AI V19" },
-      { property: "og:description", content: "Predictive crypto trading dashboard." },
+      { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
+      { property: "og:title", content: "Hunter AI V20" },
+      { property: "og:description", content: "Lazy predictive trading dashboard" },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
       { name: "twitter:site", content: "@Lovable" },
@@ -95,14 +94,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         rel: "stylesheet",
         href: appCss,
       },
-      {
-        rel: "manifest",
-        href: "/manifest.webmanifest",
-      },
-      {
-        rel: "apple-touch-icon",
-        href: "/icons/apple-touch-icon.png",
-      },
+      { rel: "manifest", href: "/manifest.webmanifest" },
+      { rel: "apple-touch-icon", href: "/icons/icon-192.svg" },
     ],
   }),
   shellComponent: RootShell,
@@ -119,6 +112,7 @@ function RootShell({ children }: { children: ReactNode }) {
       </head>
       <body>
         {children}
+        <script dangerouslySetInnerHTML={{ __html: `if ('serviceWorker' in navigator) { window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {})); }` }} />
         <Scripts />
       </body>
     </html>
@@ -127,20 +121,6 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
-
-  useEffect(() => {
-    if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
-
-    const register = async () => {
-      try {
-        await navigator.serviceWorker.register("/sw.js", { scope: "/" });
-      } catch (error) {
-        console.warn("Service worker registration failed", error);
-      }
-    };
-
-    register();
-  }, []);
 
   return (
     <QueryClientProvider client={queryClient}>

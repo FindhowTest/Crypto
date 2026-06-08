@@ -171,6 +171,92 @@ export function predictTransition(state: CoinState, c: EarlyComponents, regime: 
   return out;
 }
 
+
+
+// ---------- Lazy Trade Decision / Relative Strength Override ----------
+export type TradeGrade = "A+" | "A" | "B" | "C" | "D";
+export type TradeAction = "ENTRY NOW" | "SETUP" | "WATCHLIST" | "NO TRADE";
+
+export interface TradeDecision {
+  grade: TradeGrade;
+  action: TradeAction;
+  finalScore: number;
+  rsScore: number;
+  inverseStrength: boolean;
+  regimeAdjusted: number;
+  reasons: string[];
+}
+
+export function computeRelativeStrengthScore(cur: CoinSnapshot, btcCur?: CoinSnapshot): number {
+  if (!btcCur) return 50;
+  const rs = cur.pctChange24h - btcCur.pctChange24h;
+  return norm(rs, -4, 14);
+}
+
+function topTransitionProb(transitions: Transition[], name: CoinState | "Stay"): number {
+  return transitions.find(t => t.to === name)?.prob ?? 0;
+}
+
+export function buildTradeDecision(args: {
+  snap: CoinSnapshot;
+  early: number;
+  nms: number;
+  momentum: number;
+  potential: number;
+  state: CoinState;
+  transitions: Transition[];
+  regime: Regime;
+  btcCur?: CoinSnapshot;
+  sectorRank?: number;
+}): TradeDecision {
+  const { snap, early, nms, momentum, potential, state, transitions, regime, btcCur, sectorRank } = args;
+  const rsScore = computeRelativeStrengthScore(snap, btcCur);
+  const setupProb = topTransitionProb(transitions, "Setup") + topTransitionProb(transitions, "Entry");
+  const weakProb = topTransitionProb(transitions, "Weakening");
+  const transitionScore = clamp(setupProb * 100 - weakProb * 45 + 35);
+  const sectorBonus = sectorRank === 1 ? 10 : sectorRank === 2 ? 7 : sectorRank === 3 ? 4 : 0;
+
+  // 大盤是風險係數，不是硬封鎖。逆勢強幣允許豁免，但不給 A+。
+  const inverseStrength = (regime === "Bear" || regime === "Panic") && rsScore >= 82 && nms >= 60 && momentum >= 60;
+  const regimeAdj =
+    regime === "Bull" ? 12 :
+    regime === "Range" ? 0 :
+    regime === "Bear" ? (inverseStrength ? -6 : -20) :
+    inverseStrength ? -12 : -35;
+
+  const raw = early * 0.32 + nms * 0.22 + momentum * 0.20 + rsScore * 0.16 + transitionScore * 0.10;
+  const finalScore = clamp(raw + regimeAdj + sectorBonus);
+  const regimeAdjusted = clamp(raw + regimeAdj);
+
+  const badState = state === "Weakening" || weakProb > 0.48;
+  let grade: TradeGrade = "D";
+  let action: TradeAction = "NO TRADE";
+
+  if (!badState && regime !== "Panic" && finalScore >= 88 && nms >= 68 && momentum >= 70 && setupProb >= 0.55 && !inverseStrength) {
+    grade = "A+";
+    action = "ENTRY NOW";
+  } else if (!badState && finalScore >= 78 && nms >= 55 && momentum >= 58 && setupProb >= 0.42) {
+    grade = inverseStrength ? "A" : "A";
+    action = "ENTRY NOW";
+  } else if (!badState && finalScore >= 64 && (state === "Building" || state === "Setup" || setupProb >= 0.34)) {
+    grade = "B";
+    action = "SETUP";
+  } else if (finalScore >= 48 && state !== "Weakening") {
+    grade = "C";
+    action = "WATCHLIST";
+  }
+
+  const reasons: string[] = [];
+  reasons.push(`Regime ${regime}${inverseStrength ? " · RS override" : ""}`);
+  reasons.push(`RS ${rsScore.toFixed(0)} · NMS ${nms.toFixed(0)} · MOM ${momentum.toFixed(0)}`);
+  reasons.push(`Transition ${(setupProb * 100).toFixed(0)}% setup/entry vs ${(weakProb * 100).toFixed(0)}% weakening`);
+  if (sectorBonus > 0) reasons.push(`Sector top ${sectorRank}`);
+  if (badState) reasons.push("Weakening risk high");
+  if (potential < 45) reasons.push("Potential low / may be late");
+
+  return { grade, action, finalScore, rsScore, inverseStrength, regimeAdjusted, reasons };
+}
+
 // ---------- Sector Rotation ----------
 export interface SectorRollup {
   sector: Sector;

@@ -53,12 +53,15 @@ export function buildTradePlan(
   const mtfAvg = mtf.reduce((s, p) => s + p.score, 0) / mtf.length;
   const bias: Bias = mtfAvg >= 0 ? "long" : "short";
 
-  // Regime gating
+  // Regime is risk coefficient, not a hard block.
+  // If BTC is weak but this coin is inverse-strength (decision.rsScore high), allow A grade but not A+.
   const regimeFavorsLong = regime === "Bull" || regime === "Range";
   const regimeFavorsShort = regime === "Bear" || regime === "Panic";
+  const inverseStrengthOverride = row.decision.inverseStrength && row.decision.rsScore >= 82 && row.nms >= 55;
   const regimeOk =
     (bias === "long" && regimeFavorsLong) ||
-    (bias === "short" && regimeFavorsShort);
+    (bias === "short" && regimeFavorsShort) ||
+    inverseStrengthOverride;
 
   // Entry: prefer pull-back to EMA20 when price has run; otherwise market
   const distFromEma = Math.abs(price - ema20) / a; // in ATRs
@@ -84,7 +87,7 @@ export function buildTradePlan(
   const setupScore = Math.round(earlyWt + alignWt + regimeWt + mtfStrengthWt);
 
   let grade: SetupGrade = "C";
-  if (setupScore >= 80 && align >= 70 && regimeOk) grade = "A+";
+  if (setupScore >= 82 && align >= 75 && regimeOk && !inverseStrengthOverride) grade = "A+";
   else if (setupScore >= 70 && regimeOk) grade = "A";
   else if (setupScore >= 55) grade = "B";
 
@@ -92,7 +95,7 @@ export function buildTradePlan(
     `${bias.toUpperCase()} bias · MTF avg ${mtfAvg.toFixed(0)}`,
     `Alignment ${align.toFixed(0)}/100`,
     `Early ${row.early.toFixed(0)} · ${row.state}`,
-    regimeOk ? `Regime ${regime} supports ${bias}` : `Regime ${regime} fights ${bias}`,
+    inverseStrengthOverride ? `Regime ${regime} but RS override allows ${bias}` : regimeOk ? `Regime ${regime} supports ${bias}` : `Regime ${regime} fights ${bias}`,
     distFromEma > 0.8 ? `Entry on pull-back to EMA20 (${distFromEma.toFixed(1)} ATR away)` : `Market entry — near EMA20`,
   ];
 
@@ -149,10 +152,11 @@ export async function buildPlansForTopCandidates(
   regime: Regime,
   topN = 6,
 ): Promise<TradePlan[]> {
-  // Candidate filter: state Setup/Entry/Building with decent early
+  // Candidate filter: use the lazy decision layer first.
+  // This keeps trade plans aligned with ENTRY NOW / SETUP instead of raw Early score.
   const candidates = rows
-    .filter(r => r.early >= 55 && ["Setup", "Entry", "Building"].includes(r.state))
-    .sort((a, b) => b.early - a.early)
+    .filter(r => ["ENTRY NOW", "SETUP"].includes(r.decision.action))
+    .sort((a, b) => b.decision.finalScore - a.decision.finalScore)
     .slice(0, topN);
 
   const plans = await Promise.all(

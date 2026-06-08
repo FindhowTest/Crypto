@@ -29,11 +29,28 @@ export function CoinDeepDive({ row }: { row: CoinRow | null }) {
         </div>
       </div>
 
-      <div className="grid grid-cols-4 gap-3">
+      <div className="rounded-lg bg-muted/30 p-4 grid grid-cols-2 gap-3">
+        <div>
+          <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Current State</div>
+          <div className="font-mono text-lg font-semibold mt-1">{row.state}</div>
+        </div>
+        <div className="text-right">
+          <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Lazy Trade Decision</div>
+          <div className={cn("font-mono text-lg font-bold mt-1", row.decision.action === "ENTRY NOW" ? "text-primary" : row.decision.action === "SETUP" ? "text-[color:var(--warn)]" : row.decision.action === "NO TRADE" ? "text-bear" : "text-muted-foreground")}>
+            {row.decision.grade} · {row.decision.action}
+          </div>
+        </div>
+        <div className="col-span-2 text-xs text-muted-foreground">
+          {row.decision.reasons.slice(0, 3).join(" · ")}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-5 gap-3">
         <Metric label="NMS"      value={row.nms} />
         <Metric label="Momentum" value={row.momentum} />
         <Metric label="Potential" value={row.potential} />
-        <Metric label="Early" value={row.early} highlight />
+        <Metric label="RS" value={row.decision.rsScore} highlight={row.decision.inverseStrength} />
+        <Metric label="Trade" value={row.decision.finalScore} highlight />
       </div>
 
       <div>

@@ -13,15 +13,15 @@ const STATE_COLOR: Record<CoinState, string> = {
 export function EarlyRadarTable({
   rows, onSelect, selected,
 }: { rows: CoinRow[]; onSelect: (sym: string) => void; selected: string | null }) {
-  const top = [...rows].sort((a, b) => b.early - a.early).slice(0, 30);
+  const top = [...rows].sort((a, b) => b.decision.finalScore - a.decision.finalScore).slice(0, 50);
   return (
     <div className="rounded-xl border bg-card overflow-hidden">
       <div className="px-6 py-4 border-b flex items-baseline justify-between">
         <div>
-          <div className="text-xs uppercase tracking-widest text-muted-foreground">Early Radar</div>
-          <h2 className="font-display text-2xl font-semibold">早期訊號排行</h2>
+          <div className="text-xs uppercase tracking-widest text-muted-foreground">Full Scan Detail</div>
+          <h2 className="font-display text-2xl font-semibold">全市場掃描明細</h2>
         </div>
-        <div className="text-xs text-muted-foreground font-mono">Top 30 · sorted by Early Score</div>
+        <div className="text-xs text-muted-foreground font-mono">Top 50 · sorted by Trade Score</div>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
@@ -36,6 +36,7 @@ export function EarlyRadarTable({
               <th className="text-right px-2 py-2">Early</th>
               <th className="text-left px-3 py-2">State</th>
               <th className="text-left px-3 py-2">Next</th>
+              <th className="text-right px-3 py-2">Trade</th>
             </tr>
           </thead>
           <tbody>
@@ -66,6 +67,11 @@ export function EarlyRadarTable({
                   </td>
                   <td className="px-3 py-2 text-xs text-muted-foreground font-mono">
                     {next ? `→ ${next.to} ${(next.prob * 100).toFixed(0)}%` : "—"}
+                  </td>
+                  <td className="px-3 py-2 text-right font-mono">
+                    <span className={cn("rounded px-2 py-0.5 text-[10px] font-bold", r.decision.action === "ENTRY NOW" ? "bg-primary text-primary-foreground" : r.decision.action === "SETUP" ? "bg-warn/10 text-[color:var(--warn)]" : r.decision.action === "WATCHLIST" ? "bg-muted text-muted-foreground" : "bg-bear/10 text-bear")}>
+                      {r.decision.grade} · {r.decision.finalScore.toFixed(0)}
+                    </span>
                   </td>
                 </tr>
               );

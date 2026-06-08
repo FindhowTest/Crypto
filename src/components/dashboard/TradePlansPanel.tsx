@@ -22,11 +22,11 @@ export function TradePlansPanel({
     <div className="rounded-xl border bg-card overflow-hidden">
       <div className="px-6 py-4 border-b flex items-baseline justify-between">
         <div>
-          <div className="text-xs uppercase tracking-widest text-muted-foreground">Setup · Entry · Manage</div>
-          <h2 className="font-display text-2xl font-semibold">交易計畫</h2>
+          <div className="text-xs uppercase tracking-widest text-muted-foreground">Entry Now · Setup · Manage</div>
+          <h2 className="font-display text-2xl font-semibold">開單計畫</h2>
         </div>
         <div className="text-xs text-muted-foreground font-mono">
-          Top {plans.length} candidates · refresh 2m
+          Top {plans.length} plans · refresh 2m
         </div>
       </div>
 
@@ -38,7 +38,7 @@ export function TradePlansPanel({
 
       {!isLoading && plans.length === 0 && (
         <div className="p-8 text-center text-sm text-muted-foreground">
-          目前沒有符合 Setup 條件的幣（Early ≥ 55 且 State 為 Setup/Entry/Building）
+          目前沒有符合 Entry / Setup 條件的幣。先看上方 Watchlist，等 Trade Grade 進 A / B。
         </div>
       )}
 
