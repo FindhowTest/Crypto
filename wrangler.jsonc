@@ -2,7 +2,6 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "predictive-pulse-hunter-ai",
   "compatibility_date": "2026-06-08",
-  "main": "./.output/server/index.mjs",
   "assets": {
     "directory": "./dist"
   }
