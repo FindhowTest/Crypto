@@ -4,24 +4,34 @@ import type { CoinState } from "@/lib/engines/scoring";
 
 const STATE_COLOR: Record<CoinState, string> = {
   "New Money": "bg-[color:var(--chart-4)]/15 text-[color:var(--chart-4)]",
-  "Building":  "bg-warn/10 text-[color:var(--warn)]",
-  "Setup":     "bg-primary/15 text-primary",
-  "Entry":     "bg-bull/10 text-bull",
-  "Weakening": "bg-bear/10 text-bear",
+  Building: "bg-warn/10 text-[color:var(--warn)]",
+  Setup: "bg-primary/15 text-primary",
+  Entry: "bg-bull/10 text-bull",
+  Weakening: "bg-bear/10 text-bear",
 };
 
 export function EarlyRadarTable({
-  rows, onSelect, selected,
-}: { rows: CoinRow[]; onSelect: (sym: string) => void; selected: string | null }) {
+  rows,
+  onSelect,
+  selected,
+}: {
+  rows: CoinRow[];
+  onSelect: (sym: string) => void;
+  selected: string | null;
+}) {
   const top = [...rows].sort((a, b) => b.decision.finalScore - a.decision.finalScore).slice(0, 50);
   return (
     <div className="rounded-xl border bg-card overflow-hidden">
       <div className="px-6 py-4 border-b flex items-baseline justify-between">
         <div>
-          <div className="text-xs uppercase tracking-widest text-muted-foreground">Full Scan Detail</div>
+          <div className="text-xs uppercase tracking-widest text-muted-foreground">
+            Full Scan Detail
+          </div>
           <h2 className="font-display text-2xl font-semibold">全市場掃描明細</h2>
         </div>
-        <div className="text-xs text-muted-foreground font-mono">Top 50 · sorted by Trade Score</div>
+        <div className="text-xs text-muted-foreground font-mono">
+          Top 50 · sorted by Trade Score
+        </div>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
@@ -30,6 +40,7 @@ export function EarlyRadarTable({
               <th className="text-left px-4 py-2">Symbol</th>
               <th className="text-left px-2 py-2">Sector</th>
               <th className="text-right px-2 py-2">24h %</th>
+              <th className="text-right px-2 py-2">Smart</th>
               <th className="text-right px-2 py-2">NMS</th>
               <th className="text-right px-2 py-2">Mom</th>
               <th className="text-right px-2 py-2">Pot</th>
@@ -40,28 +51,45 @@ export function EarlyRadarTable({
             </tr>
           </thead>
           <tbody>
-            {top.map(r => {
+            {top.map((r) => {
               const next = r.transitions[0];
               const isSel = r.snap.symbol === selected;
               return (
                 <tr
                   key={r.snap.symbol}
                   onClick={() => onSelect(r.snap.symbol)}
-                  className={cn("border-t border-border/50 cursor-pointer hover:bg-accent/30 transition-colors",
-                    isSel && "bg-accent/50")}
+                  className={cn(
+                    "border-t border-border/50 cursor-pointer hover:bg-accent/30 transition-colors",
+                    isSel && "bg-accent/50",
+                  )}
                 >
                   <td className="px-4 py-2 font-mono font-semibold">{r.snap.base}</td>
                   <td className="px-2 py-2 text-xs text-muted-foreground">{r.snap.sector}</td>
-                  <td className={cn("px-2 py-2 font-mono text-right",
-                    r.snap.pctChange24h >= 0 ? "text-bull" : "text-bear")}>
-                    {r.snap.pctChange24h >= 0 ? "+" : ""}{r.snap.pctChange24h.toFixed(2)}%
+                  <td
+                    className={cn(
+                      "px-2 py-2 font-mono text-right",
+                      r.snap.pctChange24h >= 0 ? "text-bull" : "text-bear",
+                    )}
+                  >
+                    {r.snap.pctChange24h >= 0 ? "+" : ""}
+                    {r.snap.pctChange24h.toFixed(2)}%
+                  </td>
+                  <td className="px-2 py-2 font-mono text-right font-semibold text-primary">
+                    {r.smartMoney.toFixed(0)}
                   </td>
                   <td className="px-2 py-2 font-mono text-right">{r.nms.toFixed(0)}</td>
                   <td className="px-2 py-2 font-mono text-right">{r.momentum.toFixed(0)}</td>
                   <td className="px-2 py-2 font-mono text-right">{r.potential.toFixed(0)}</td>
-                  <td className="px-2 py-2 font-mono text-right font-semibold text-primary">{r.early.toFixed(0)}</td>
+                  <td className="px-2 py-2 font-mono text-right font-semibold text-primary">
+                    {r.early.toFixed(0)}
+                  </td>
                   <td className="px-3 py-2">
-                    <span className={cn("rounded px-2 py-0.5 text-[10px] font-mono uppercase", STATE_COLOR[r.state])}>
+                    <span
+                      className={cn(
+                        "rounded px-2 py-0.5 text-[10px] font-mono uppercase",
+                        STATE_COLOR[r.state],
+                      )}
+                    >
                       {r.state}
                     </span>
                   </td>
@@ -69,7 +97,20 @@ export function EarlyRadarTable({
                     {next ? `→ ${next.to} ${(next.prob * 100).toFixed(0)}%` : "—"}
                   </td>
                   <td className="px-3 py-2 text-right font-mono">
-                    <span className={cn("rounded px-2 py-0.5 text-[10px] font-bold", r.decision.action === "ENTRY NOW" ? "bg-primary text-primary-foreground" : r.decision.action === "SETUP" ? "bg-warn/10 text-[color:var(--warn)]" : r.decision.action === "WATCHLIST" ? "bg-muted text-muted-foreground" : "bg-bear/10 text-bear")}>
+                    <span
+                      className={cn(
+                        "rounded px-2 py-0.5 text-[10px] font-bold",
+                        r.decision.action === "ENTRY NOW"
+                          ? "bg-primary text-primary-foreground"
+                          : r.decision.action === "SETUP"
+                            ? "bg-warn/10 text-[color:var(--warn)]"
+                            : r.decision.action === "SMART MONEY"
+                              ? "bg-primary/10 text-primary"
+                              : r.decision.action === "WATCHLIST"
+                                ? "bg-muted text-muted-foreground"
+                                : "bg-bear/10 text-bear",
+                      )}
+                    >
                       {r.decision.grade} · {r.decision.finalScore.toFixed(0)}
                     </span>
                   </td>

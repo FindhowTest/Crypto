@@ -2,9 +2,24 @@
 // Prior snapshots are kept in a module-level ring so we can compute NMS acceleration.
 import { useQuery } from "@tanstack/react-query";
 import { getAllPremiumIndex, getAllTickers24h } from "./binance";
-import { buildSnapshots, computeEarly, computeMomentum, computeNms, computePotential,
-  classifyState, predictTransition, rollupSectors, buildTradeDecision, type CoinSnapshot,
-  type EarlyComponents, type CoinState, type Transition, type SectorRollup, type TradeDecision } from "./engines/scoring";
+import {
+  buildSnapshots,
+  computeEarly,
+  computeMomentum,
+  computeNms,
+  computePotential,
+  computeSmartMoneyScore,
+  classifyState,
+  predictTransition,
+  rollupSectors,
+  buildTradeDecision,
+  type CoinSnapshot,
+  type EarlyComponents,
+  type CoinState,
+  type Transition,
+  type SectorRollup,
+  type TradeDecision,
+} from "./engines/scoring";
 import { computeBtcRegime, type BtcRegime } from "./engines/regime";
 
 export interface CoinRow {
@@ -13,6 +28,7 @@ export interface CoinRow {
   momentum: number;
   potential: number;
   early: number;
+  smartMoney: number;
   state: CoinState;
   transitions: Transition[];
   decision: TradeDecision;
@@ -52,7 +68,10 @@ function findPrior(symbol: string, targetAgoMs: number): CoinSnapshot | undefine
   for (let i = 0; i < arr.length - 1; i++) {
     const age = now - arr[i].ts;
     const diff = Math.abs(age - targetAgoMs);
-    if (diff < bestDiff) { bestDiff = diff; best = arr[i]; }
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = arr[i];
+    }
   }
   return best;
 }
@@ -67,10 +86,10 @@ async function fetchMarketView(): Promise<MarketView> {
 
   for (const s of snaps) pushSnap(s);
 
-  const btcCur = snaps.find(s => s.symbol === "BTCUSDT");
+  const btcCur = snaps.find((s) => s.symbol === "BTCUSDT");
   const btcPrev = findPrior("BTCUSDT", 5 * 60_000);
 
-  const baseRows = snaps.map(snap => {
+  const baseRows = snaps.map((snap) => {
     const prev = findPrior(snap.symbol, 5 * 60_000);
     const prev15 = findPrior(snap.symbol, 15 * 60_000);
     const nms = computeNms({ cur: snap, prev, prev15, btcCur, btcPrev });
@@ -78,22 +97,32 @@ async function fetchMarketView(): Promise<MarketView> {
     const potential = computePotential(snap, btcCur);
     const comps: EarlyComponents = { nms, momentum, potential };
     const early = computeEarly(comps);
+    const smartMoney = computeSmartMoneyScore({
+      cur: snap,
+      nms,
+      momentum,
+      btcCur,
+      prev,
+      btcPrev,
+    }).score;
     const earlyHist = EARLY_HISTORY.get(snap.symbol);
-    const prevEarly = earlyHist && earlyHist.length > 0 ? earlyHist[earlyHist.length - 1] : undefined;
+    const prevEarly =
+      earlyHist && earlyHist.length > 0 ? earlyHist[earlyHist.length - 1] : undefined;
     pushEarly(snap.symbol, early);
     const state = classifyState(comps, prevEarly);
     const transitions = predictTransition(state, comps, regime.regime, prevEarly);
-    return { snap, nms, momentum, potential, early, state, transitions, prevEarly };
+    return { snap, nms, momentum, potential, early, smartMoney, state, transitions, prevEarly };
   });
 
   const sectors = rollupSectors(baseRows);
-  const sectorRank = new Map(sectors.map(s => [s.sector, s.rank]));
-  const rows: CoinRow[] = baseRows.map(row => ({
+  const sectorRank = new Map(sectors.map((s) => [s.sector, s.rank]));
+  const rows: CoinRow[] = baseRows.map((row) => ({
     ...row,
     decision: buildTradeDecision({
       ...row,
       regime: regime.regime,
       btcCur,
+      smartMoney: row.smartMoney,
       sectorRank: sectorRank.get(row.snap.sector),
     }),
   }));

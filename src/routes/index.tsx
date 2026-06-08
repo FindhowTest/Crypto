@@ -12,10 +12,17 @@ import { useTradePlans } from "@/lib/trade-hook";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Hunter AI V20 — Lazy Trade Decision" },
-      { name: "description", content: "Predict the next move: BTC Regime, Sector Rotation, Early Radar, MTF alignment, transition probabilities — powered by Binance public data." },
-      { property: "og:title", content: "Hunter AI V20" },
-      { property: "og:description", content: "Predictive trading system on Binance USDT-M futures." },
+      { title: "Hunter AI V21 — Smart Money Lazy Trade" },
+      {
+        name: "description",
+        content:
+          "Predict the next move: BTC Regime, Sector Rotation, Early Radar, MTF alignment, transition probabilities — powered by Binance public data.",
+      },
+      { property: "og:title", content: "Hunter AI V21" },
+      {
+        property: "og:description",
+        content: "Predictive trading system on Binance USDT-M futures.",
+      },
     ],
   }),
   component: Dashboard,
@@ -25,7 +32,7 @@ function Dashboard() {
   const { data, isLoading, dataUpdatedAt, isFetching } = useMarketView();
   const [selected, setSelected] = useState<string | null>(null);
   const selectedRow = useMemo(
-    () => (data?.rows.find(r => r.snap.symbol === selected) ?? null),
+    () => data?.rows.find((r) => r.snap.symbol === selected) ?? null,
     [data, selected],
   );
   const { plans, isLoading: plansLoading } = useTradePlans(data?.rows, data?.regime.regime);
@@ -35,13 +42,19 @@ function Dashboard() {
       <header className="border-b border-border/60 bg-card/50 backdrop-blur sticky top-0 z-10">
         <div className="max-w-[1400px] mx-auto px-6 py-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="size-9 rounded-md grid place-items-center font-display font-bold text-primary-foreground"
-                 style={{ background: "var(--grad-hunter)" }}>
+            <div
+              className="size-9 rounded-md grid place-items-center font-display font-bold text-primary-foreground"
+              style={{ background: "var(--grad-hunter)" }}
+            >
               H
             </div>
             <div>
-              <div className="font-display text-lg font-bold tracking-tight">Hunter AI <span className="text-primary">V20</span></div>
-              <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Predictive Trading System</div>
+              <div className="font-display text-lg font-bold tracking-tight">
+                Hunter AI <span className="text-primary">V21</span>
+              </div>
+              <div className="text-[10px] uppercase tracking-widest text-muted-foreground">
+                Pre-Pump Prediction System
+              </div>
             </div>
           </div>
           <div className="flex items-center gap-4 text-xs font-mono text-muted-foreground">
@@ -54,7 +67,9 @@ function Dashboard() {
 
       <main className="max-w-[1400px] mx-auto px-6 py-6 space-y-6">
         {isLoading && (
-          <div className="text-sm text-muted-foreground">正在從 Binance 抓取全市場資料… 第一次計算需 5–10 秒。</div>
+          <div className="text-sm text-muted-foreground">
+            正在從 Binance 抓取全市場資料… 第一次計算需 5–10 秒。
+          </div>
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_1.3fr] gap-6">
@@ -67,16 +82,14 @@ function Dashboard() {
         <TradePlansPanel plans={plans} isLoading={plansLoading} onSelect={setSelected} />
 
         <div className="grid grid-cols-1 lg:grid-cols-[1.6fr_1fr] gap-6">
-          <EarlyRadarTable
-            rows={data?.rows ?? []}
-            onSelect={setSelected}
-            selected={selected}
-          />
+          <EarlyRadarTable rows={data?.rows ?? []} onSelect={setSelected} selected={selected} />
           <CoinDeepDive row={selectedRow} />
         </div>
 
         <footer className="text-[10px] text-muted-foreground text-center pt-4 pb-8 font-mono">
-          Data: Binance USDT-M Futures public API · Polling 60s · V20 lazy mode: Entry Now / Setup / Watchlist · BTC Regime is risk coefficient, RS Override allows inverse-strength coins
+          Data: Binance USDT-M Futures public API · Polling 60s · V21 smart money mode: Entry Now /
+          Setup / Smart Money / Watchlist · BTC Regime is risk coefficient, RS Override allows
+          inverse-strength coins
         </footer>
       </main>
     </div>
