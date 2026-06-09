@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils";
 import type { CoinRow } from "@/lib/market-view";
 import type { CoinState } from "@/lib/engines/scoring";
+import type { useWatchlist } from "@/lib/watchlist";
 
 const STATE_COLOR: Record<CoinState, string> = {
   "New Money": "bg-[color:var(--chart-4)]/15 text-[color:var(--chart-4)]",
@@ -14,10 +15,12 @@ export function EarlyRadarTable({
   rows,
   onSelect,
   selected,
+  watchlist,
 }: {
   rows: CoinRow[];
   onSelect: (sym: string) => void;
   selected: string | null;
+  watchlist: ReturnType<typeof useWatchlist>;
 }) {
   const top = [...rows].sort((a, b) => b.decision.finalScore - a.decision.finalScore).slice(0, 50);
   return (
@@ -47,6 +50,7 @@ export function EarlyRadarTable({
               <th className="text-right px-2 py-2">Early</th>
               <th className="text-left px-3 py-2">State</th>
               <th className="text-left px-3 py-2">Next</th>
+              <th className="text-right px-2 py-2">Exit</th>
               <th className="text-right px-3 py-2">Trade</th>
             </tr>
           </thead>
@@ -63,7 +67,19 @@ export function EarlyRadarTable({
                     isSel && "bg-accent/50",
                   )}
                 >
-                  <td className="px-4 py-2 font-mono font-semibold">{r.snap.base}</td>
+                  <td className="px-4 py-2 font-mono font-semibold">
+                    <span className="inline-flex items-center gap-2">
+                      <span>{r.snap.base}</span>
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); watchlist.toggle(r.snap.symbol); }}
+                        className={cn("text-xs", watchlist.set.has(r.snap.symbol) ? "text-primary" : "text-muted-foreground")}
+                        title="加入/移除自選"
+                      >
+                        {watchlist.set.has(r.snap.symbol) ? "★" : "☆"}
+                      </button>
+                    </span>
+                  </td>
                   <td className="px-2 py-2 text-xs text-muted-foreground">{r.snap.sector}</td>
                   <td
                     className={cn(
@@ -95,6 +111,9 @@ export function EarlyRadarTable({
                   </td>
                   <td className="px-3 py-2 text-xs text-muted-foreground font-mono">
                     {next ? `→ ${next.to} ${(next.prob * 100).toFixed(0)}%` : "—"}
+                  </td>
+                  <td className="px-3 py-2 text-right font-mono">
+                    <span className={cn("rounded px-2 py-0.5 text-[10px] font-bold", r.exitRisk.score >= 75 ? "bg-bear/10 text-bear" : r.exitRisk.score >= 55 ? "bg-warn/10 text-[color:var(--warn)]" : "bg-muted text-muted-foreground")}>{r.exitRisk.score.toFixed(0)}</span>
                   </td>
                   <td className="px-3 py-2 text-right font-mono">
                     <span

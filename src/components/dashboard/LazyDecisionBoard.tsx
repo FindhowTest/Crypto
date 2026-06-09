@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils";
 import type { CoinRow } from "@/lib/market-view";
 import type { TradeAction, TradeGrade } from "@/lib/engines/scoring";
+import type { useWatchlist } from "@/lib/watchlist";
 
 const GRADE_STYLE: Record<TradeGrade, string> = {
   "A+": "bg-primary text-primary-foreground glow-hunter",
@@ -52,18 +53,27 @@ function topRows(rows: CoinRow[], action: TradeAction, limit: number) {
 export function LazyDecisionBoard({
   rows,
   onSelect,
+  watchlist,
 }: {
   rows: CoinRow[];
   onSelect: (sym: string) => void;
+  watchlist: ReturnType<typeof useWatchlist>;
 }) {
   const entries = topRows(rows, "ENTRY NOW", 6);
   const setups = topRows(rows, "SETUP", 8);
   const smart = topRows(rows, "SMART MONEY", 8);
   const watch = topRows(rows, "WATCHLIST", 8);
+  const exits = rows
+    .filter((r) => r.exitRisk.score >= 70)
+    .sort((a, b) => b.exitRisk.score - a.exitRisk.score)
+    .slice(0, 8);
 
   const top = [...entries, ...smart]
     .sort((a, b) => b.decision.finalScore - a.decision.finalScore)
     .slice(0, 3);
+  const watched = rows
+    .filter((r) => watchlist.set.has(r.snap.symbol))
+    .sort((a, b) => b.decision.finalScore - a.decision.finalScore);
 
   return (
     <div className="space-y-6">
@@ -82,18 +92,87 @@ export function LazyDecisionBoard({
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-border/50">
             {top.map((r) => (
-              <DecisionCard key={`top-${r.snap.symbol}`} row={r} onSelect={onSelect} />
+              <DecisionCard key={`top-${r.snap.symbol}`} row={r} onSelect={onSelect} watchlist={watchlist} />
             ))}
           </div>
         )}
       </div>
 
+      <WatchlistPanel rows={watched} onSelect={onSelect} watchlist={watchlist} />
+
+      <ExitAlertsPanel rows={exits} onSelect={onSelect} watchlist={watchlist} />
+
       <div className="grid grid-cols-1 xl:grid-cols-4 gap-6">
-        <DecisionColumn action="ENTRY NOW" rows={entries} onSelect={onSelect} />
-        <DecisionColumn action="SETUP" rows={setups} onSelect={onSelect} />
-        <DecisionColumn action="SMART MONEY" rows={smart} onSelect={onSelect} />
-        <DecisionColumn action="WATCHLIST" rows={watch} onSelect={onSelect} />
+        <DecisionColumn action="ENTRY NOW" rows={entries} onSelect={onSelect} watchlist={watchlist} />
+        <DecisionColumn action="SETUP" rows={setups} onSelect={onSelect} watchlist={watchlist} />
+        <DecisionColumn action="SMART MONEY" rows={smart} onSelect={onSelect} watchlist={watchlist} />
+        <DecisionColumn action="WATCHLIST" rows={watch} onSelect={onSelect} watchlist={watchlist} />
       </div>
+    </div>
+  );
+}
+
+
+function ExitAlertsPanel({
+  rows,
+  onSelect,
+  watchlist,
+}: {
+  rows: CoinRow[];
+  onSelect: (sym: string) => void;
+  watchlist: ReturnType<typeof useWatchlist>;
+}) {
+  return (
+    <div className="rounded-xl border bg-card overflow-hidden">
+      <div className="px-5 py-4 border-b flex items-baseline justify-between">
+        <div>
+          <div className="text-xs uppercase tracking-widest text-muted-foreground">Exit Engine</div>
+          <h2 className="font-display text-2xl font-semibold">🚨 出場 / 減碼警報</h2>
+          <p className="text-xs text-muted-foreground mt-1">巨量後回撤、Funding 過熱、RS 轉弱或結構破壞會進來。持倉時這區優先看。</p>
+        </div>
+        <div className="text-xs font-mono text-muted-foreground">{rows.length} alerts</div>
+      </div>
+      {rows.length === 0 ? (
+        <div className="p-6 text-sm text-muted-foreground text-center">目前沒有明顯出場警報。</div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-border/50">
+          {rows.map((r) => (
+            <DecisionCard key={`exit-${r.snap.symbol}`} row={r} onSelect={onSelect} watchlist={watchlist} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function WatchlistPanel({
+  rows,
+  onSelect,
+  watchlist,
+}: {
+  rows: CoinRow[];
+  onSelect: (sym: string) => void;
+  watchlist: ReturnType<typeof useWatchlist>;
+}) {
+  return (
+    <div className="rounded-xl border bg-card overflow-hidden">
+      <div className="px-5 py-4 border-b flex items-baseline justify-between">
+        <div>
+          <div className="text-xs uppercase tracking-widest text-muted-foreground">My Watchlist AI</div>
+          <h2 className="font-display text-2xl font-semibold">⭐ 我的自選幣方向</h2>
+          <p className="text-xs text-muted-foreground mt-1">從全市場點星號加入。這區專門追蹤你在意的幣：方向、狀態、下一階段、開單等級、出場風險。</p>
+        </div>
+        <div className="text-xs font-mono text-muted-foreground">{rows.length} coins</div>
+      </div>
+      {rows.length === 0 ? (
+        <div className="p-6 text-sm text-muted-foreground text-center">尚未加入自選。點任一幣旁邊的 ☆ 加入。</div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-border/50">
+          {rows.slice(0, 12).map((r) => (
+            <DecisionCard key={`watch-${r.snap.symbol}`} row={r} onSelect={onSelect} watchlist={watchlist} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -102,10 +181,12 @@ function DecisionColumn({
   action,
   rows,
   onSelect,
+  watchlist,
 }: {
   action: TradeAction;
   rows: CoinRow[];
   onSelect: (sym: string) => void;
+  watchlist: ReturnType<typeof useWatchlist>;
 }) {
   const meta = ACTION_META[action];
   return (
@@ -119,7 +200,7 @@ function DecisionColumn({
       ) : (
         <div className="divide-y divide-border/50">
           {rows.map((r) => (
-            <DecisionCard key={r.snap.symbol} row={r} onSelect={onSelect} />
+            <DecisionCard key={r.snap.symbol} row={r} onSelect={onSelect} watchlist={watchlist} />
           ))}
         </div>
       )}
@@ -127,7 +208,7 @@ function DecisionColumn({
   );
 }
 
-function DecisionCard({ row, onSelect }: { row: CoinRow; onSelect: (sym: string) => void }) {
+function DecisionCard({ row, onSelect, watchlist }: { row: CoinRow; onSelect: (sym: string) => void; watchlist: ReturnType<typeof useWatchlist> }) {
   const d = row.decision;
   const next = row.transitions[0];
   const strong = d.grade === "A+" || d.grade === "A";
@@ -148,7 +229,19 @@ function DecisionCard({ row, onSelect }: { row: CoinRow; onSelect: (sym: string)
               {d.grade}
             </span>
             <div>
-              <div className="font-mono font-bold truncate">{row.snap.base}</div>
+              <div className="flex items-center gap-2">
+                <span className="font-mono font-bold truncate">{row.snap.base}</span>
+                <span
+                  role="button"
+                  tabIndex={0}
+                  onClick={(e) => { e.stopPropagation(); watchlist.toggle(row.snap.symbol); }}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.stopPropagation(); watchlist.toggle(row.snap.symbol); } }}
+                  className={cn("text-sm", watchlist.set.has(row.snap.symbol) ? "text-primary" : "text-muted-foreground")}
+                  title="加入/移除自選"
+                >
+                  {watchlist.set.has(row.snap.symbol) ? "★" : "☆"}
+                </span>
+              </div>
               <div
                 className={cn(
                   "text-xs font-mono",
@@ -168,11 +261,12 @@ function DecisionCard({ row, onSelect }: { row: CoinRow; onSelect: (sym: string)
         </div>
       </div>
 
-      <div className="grid grid-cols-4 gap-2 mt-4">
+      <div className="grid grid-cols-5 gap-2 mt-4">
         <Mini label="Smart" value={row.smartMoney} highlight={d.action === "SMART MONEY"} />
         <Mini label="NMS" value={row.nms} />
         <Mini label="RS" value={d.rsScore} highlight={d.inverseStrength} />
         <Mini label="Early" value={row.early} />
+        <Mini label="Exit" value={row.exitRisk.score} highlight={row.exitRisk.score >= 70} />
       </div>
 
       <div className="mt-3 text-xs font-mono text-muted-foreground flex flex-wrap gap-x-3 gap-y-1">
@@ -192,6 +286,7 @@ function DecisionCard({ row, onSelect }: { row: CoinRow; onSelect: (sym: string)
 
       <div className="mt-2 text-[11px] text-muted-foreground line-clamp-2">
         {d.reasons.slice(0, 2).join(" · ")}
+        {row.exitRisk.score >= 70 ? ` · Exit ${row.exitRisk.action}: ${row.exitRisk.reasons[0]}` : ""}
       </div>
     </button>
   );

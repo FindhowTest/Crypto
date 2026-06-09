@@ -13,6 +13,8 @@ import {
   predictTransition,
   rollupSectors,
   buildTradeDecision,
+  computeExitRisk,
+  type ExitRisk,
   type CoinSnapshot,
   type EarlyComponents,
   type CoinState,
@@ -32,6 +34,7 @@ export interface CoinRow {
   state: CoinState;
   transitions: Transition[];
   decision: TradeDecision;
+  exitRisk: ExitRisk;
   prevEarly?: number;
 }
 
@@ -111,7 +114,17 @@ async function fetchMarketView(): Promise<MarketView> {
     pushEarly(snap.symbol, early);
     const state = classifyState(comps, prevEarly);
     const transitions = predictTransition(state, comps, regime.regime, prevEarly);
-    return { snap, nms, momentum, potential, early, smartMoney, state, transitions, prevEarly };
+    const exitRisk = computeExitRisk({
+      cur: snap,
+      prev,
+      btcCur,
+      btcPrev,
+      state,
+      momentum,
+      nms,
+      smartMoney,
+    });
+    return { snap, nms, momentum, potential, early, smartMoney, state, transitions, exitRisk, prevEarly };
   });
 
   const sectors = rollupSectors(baseRows);

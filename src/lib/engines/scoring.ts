@@ -200,7 +200,9 @@ export interface EarlyComponents {
   potential: number;
 }
 export function computeEarly(c: EarlyComponents): number {
-  return clamp(c.nms * 0.4 + c.momentum * 0.35 + c.potential * 0.25);
+  // V22: Early Score is now pre-pump oriented. Momentum is useful,
+  // but too much momentum often means the move already started.
+  return clamp(c.nms * 0.5 + c.potential * 0.3 + c.momentum * 0.2);
 }
 
 // ---------- State Engine ----------
@@ -277,6 +279,12 @@ export interface TradeDecision {
   regimeAdjusted: number;
   reasons: string[];
   smartMoneyScore: number;
+}
+
+export interface ExitRisk {
+  score: number;
+  action: "HOLD" | "WATCH" | "REDUCE" | "EXIT";
+  reasons: string[];
 }
 
 export function computeRelativeStrengthScore(cur: CoinSnapshot, btcCur?: CoinSnapshot): number {
@@ -407,6 +415,64 @@ export function buildTradeDecision(args: {
     reasons,
     smartMoneyScore: smartMoney,
   };
+}
+
+
+// ---------- Exit Engine ----------
+// Detects giant-volume pullback / distribution risk. This is intentionally simple
+// because it runs on the full 600+ symbol scan using only ticker + cached snapshot data.
+export function computeExitRisk(args: {
+  cur: CoinSnapshot;
+  prev?: CoinSnapshot;
+  btcCur?: CoinSnapshot;
+  btcPrev?: CoinSnapshot;
+  state: CoinState;
+  momentum: number;
+  nms: number;
+  smartMoney: number;
+}): ExitRisk {
+  const { cur, prev, btcCur, btcPrev, state, momentum, nms, smartMoney } = args;
+  let priceDelta = 0;
+  let btcDelta = 0;
+  let volumeFlowRatio = 0;
+
+  if (prev) {
+    priceDelta = ((cur.price - prev.price) / prev.price) * 100;
+    const dt = Math.max(1, (cur.ts - prev.ts) / 1000);
+    const dq = cur.quoteVolume24h - prev.quoteVolume24h;
+    const expected = cur.quoteVolume24h / 86400;
+    volumeFlowRatio = expected > 0 ? Math.max(0, dq / dt / expected) : 0;
+  }
+  if (btcCur && btcPrev) btcDelta = ((btcCur.price - btcPrev.price) / btcPrev.price) * 100;
+
+  const volumeExhaustion = norm(volumeFlowRatio, 1.5, 8);
+  const pullbackAfterSpike = volumeExhaustion > 70 && priceDelta < -0.8 ? 100 : volumeExhaustion > 55 && priceDelta < 0 ? 70 : 20;
+  const fundingOverheat = cur.fundingRate * 100 > 0.08 ? 100 : cur.fundingRate * 100 > 0.05 ? 70 : cur.fundingRate * 100 > 0.025 ? 35 : 10;
+  const rsWeakening = priceDelta - btcDelta < -1.2 ? 85 : priceDelta - btcDelta < -0.4 ? 55 : 15;
+  const structureBreak = state === "Weakening" ? 95 : momentum < 35 && nms < 45 ? 70 : 20;
+  const smartMoneyFade = smartMoney < 35 && momentum < 45 ? 70 : 15;
+
+  const score = clamp(
+    pullbackAfterSpike * 0.28 +
+      volumeExhaustion * 0.18 +
+      fundingOverheat * 0.18 +
+      rsWeakening * 0.16 +
+      structureBreak * 0.14 +
+      smartMoneyFade * 0.06,
+  );
+
+  let action: ExitRisk["action"] = "HOLD";
+  if (score >= 90) action = "EXIT";
+  else if (score >= 75) action = "REDUCE";
+  else if (score >= 55) action = "WATCH";
+
+  const reasons: string[] = [];
+  if (pullbackAfterSpike >= 70) reasons.push("巨量後回撤風險");
+  if (fundingOverheat >= 70) reasons.push("Funding 過熱");
+  if (rsWeakening >= 55) reasons.push("相對 BTC 轉弱");
+  if (structureBreak >= 70) reasons.push("結構轉弱");
+  if (reasons.length === 0) reasons.push("未見明顯出場警訊");
+  return { score, action, reasons };
 }
 
 // ---------- Sector Rotation ----------

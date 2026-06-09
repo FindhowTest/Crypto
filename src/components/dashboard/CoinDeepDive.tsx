@@ -1,8 +1,9 @@
 import { useMTF } from "@/lib/mtf-hook";
 import { cn } from "@/lib/utils";
 import type { CoinRow } from "@/lib/market-view";
+import type { useWatchlist } from "@/lib/watchlist";
 
-export function CoinDeepDive({ row }: { row: CoinRow | null }) {
+export function CoinDeepDive({ row, watchlist }: { row: CoinRow | null; watchlist: ReturnType<typeof useWatchlist> }) {
   const { data, isLoading } = useMTF(row?.snap.symbol ?? null);
 
   if (!row) {
@@ -25,7 +26,17 @@ export function CoinDeepDive({ row }: { row: CoinRow | null }) {
           <div className="text-xs uppercase tracking-widest text-muted-foreground">
             Coin Deep Dive
           </div>
-          <h2 className="font-display text-2xl font-semibold font-mono">{row.snap.base}USDT</h2>
+          <div className="flex items-center gap-2">
+            <h2 className="font-display text-2xl font-semibold font-mono">{row.snap.base}USDT</h2>
+            <button
+              type="button"
+              onClick={() => watchlist.toggle(row.snap.symbol)}
+              className={cn("text-xl", watchlist.set.has(row.snap.symbol) ? "text-primary" : "text-muted-foreground")}
+              title="加入/移除自選"
+            >
+              {watchlist.set.has(row.snap.symbol) ? "★" : "☆"}
+            </button>
+          </div>
         </div>
         <div className="text-right font-mono">
           <div className="text-lg">${row.snap.price.toFixed(6).replace(/\.?0+$/, "")}</div>
@@ -67,13 +78,40 @@ export function CoinDeepDive({ row }: { row: CoinRow | null }) {
         </div>
       </div>
 
-      <div className="grid grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+        <Metric label="Smart" value={row.smartMoney} highlight={row.decision.action === "SMART MONEY"} />
         <Metric label="NMS" value={row.nms} />
         <Metric label="Momentum" value={row.momentum} />
-        <Metric label="Potential" value={row.potential} />
         <Metric label="RS" value={row.decision.rsScore} highlight={row.decision.inverseStrength} />
         <Metric label="Trade" value={row.decision.finalScore} highlight />
+        <Metric label="Exit" value={row.exitRisk.score} highlight={row.exitRisk.score >= 70} />
       </div>
+
+      <div className={cn("rounded-lg p-4", row.exitRisk.score >= 85 ? "bg-bear/15 ring-1 ring-bear/40" : row.exitRisk.score >= 70 ? "bg-bear/10" : row.exitRisk.score >= 45 ? "bg-warn/10" : "bg-muted/30")}>
+        <div className="flex items-baseline justify-between">
+          <div>
+            <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Exit Engine</div>
+            <div className={cn("font-mono text-lg font-bold mt-1", row.exitRisk.score >= 70 ? "text-bear" : row.exitRisk.score >= 45 ? "text-[color:var(--warn)]" : "text-bull")}>
+              {row.exitRisk.level} · {row.exitRisk.score.toFixed(0)}
+            </div>
+          </div>
+          <div className="text-xs text-muted-foreground text-right max-w-[60%]">
+            {row.exitRisk.reasons.slice(0, 2).join(" · ")}
+          </div>
+        </div>
+      </div>
+
+      {data && <PredictionCandle row={row} bull1h={data.preds.find((p) => p.tf === "1h")?.bull ?? 50} bear1h={data.preds.find((p) => p.tf === "1h")?.bear ?? 25} />}
+
+      {row.exitRisk.score >= 55 && (
+        <div className="rounded-lg border border-bear/30 bg-bear/5 p-4">
+          <div className="text-xs uppercase tracking-widest text-muted-foreground">Exit Engine</div>
+          <div className="font-mono text-lg font-bold mt-1 text-bear">
+            {row.exitRisk.action} · {row.exitRisk.score.toFixed(0)}
+          </div>
+          <div className="text-xs text-muted-foreground mt-1">{row.exitRisk.reasons.join(" · ")}</div>
+        </div>
+      )}
 
       <div>
         <div className="text-xs uppercase tracking-widest text-muted-foreground mb-2">
@@ -131,6 +169,49 @@ export function CoinDeepDive({ row }: { row: CoinRow | null }) {
             ))}
           </div>
         )}
+      </div>
+
+      {data && <PredictionCandle row={row} bull1h={data.preds.find((p) => p.tf === "1h")?.bull ?? 33} bear1h={data.preds.find((p) => p.tf === "1h")?.bear ?? 33} />}
+    </div>
+  );
+}
+
+function PredictionCandle({ row, bull1h, bear1h }: { row: CoinRow; bull1h: number; bear1h: number }) {
+  const neutral = Math.max(0, 100 - bull1h - bear1h);
+  const confidence = Math.max(bull1h, bear1h, neutral);
+  const dir = bull1h >= bear1h ? 1 : -1;
+  const volatility = Math.max(0.012, Math.min(0.08, Math.abs(row.snap.pctChange24h) / 100 / 3 + row.nms / 3500));
+  const expectedMove = volatility * (0.35 + confidence / 180);
+  const mid = row.snap.price * (1 + dir * expectedMove);
+  const high = Math.max(row.snap.price, mid) * (1 + volatility * 0.7);
+  const low = Math.min(row.snap.price, mid) * (1 - volatility * 0.7);
+  const fmt = (n: number) => (n >= 1 ? n.toFixed(4) : n.toPrecision(5));
+
+  return (
+    <div className="rounded-lg bg-muted/30 p-4">
+      <div className="flex items-baseline justify-between mb-3">
+        <div>
+          <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Prediction Candle</div>
+          <div className="font-display text-lg font-semibold">未來 1H 預測區間</div>
+        </div>
+        <div className="font-mono text-xs text-right">
+          <div className="text-bull">↑ {bull1h.toFixed(0)}%</div>
+          <div className="text-neutral">→ {neutral.toFixed(0)}%</div>
+          <div className="text-bear">↓ {bear1h.toFixed(0)}%</div>
+        </div>
+      </div>
+
+      <div className="relative h-16 rounded-lg bg-background/60 overflow-hidden border border-border/50">
+        <div className="absolute inset-y-0 left-[58%] w-px bg-border" />
+        <div className="absolute top-3 bottom-3 left-[58%] right-4 rounded-r-full bg-primary/10 border border-primary/30" />
+        <div className="absolute top-1/2 left-[58%] right-4 h-0.5 bg-primary" />
+        <div className="absolute top-2 right-3 text-[10px] font-mono text-bull">H {fmt(high)}</div>
+        <div className="absolute top-1/2 -translate-y-1/2 right-3 text-[10px] font-mono text-primary">M {fmt(mid)}</div>
+        <div className="absolute bottom-2 right-3 text-[10px] font-mono text-bear">L {fmt(low)}</div>
+        <div className="absolute top-1/2 -translate-y-1/2 left-3 text-[10px] font-mono text-muted-foreground">Now {fmt(row.snap.price)}</div>
+      </div>
+      <div className="mt-2 text-[11px] text-muted-foreground">
+        這不是保證走勢，是依 1H MTF、NMS、24h波動估算的預測區間；用來輔助 TP/SL 與是否追價。
       </div>
     </div>
   );

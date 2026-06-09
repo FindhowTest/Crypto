@@ -8,6 +8,7 @@ import { LazyDecisionBoard } from "@/components/dashboard/LazyDecisionBoard";
 import { CoinDeepDive } from "@/components/dashboard/CoinDeepDive";
 import { TradePlansPanel } from "@/components/dashboard/TradePlansPanel";
 import { useTradePlans } from "@/lib/trade-hook";
+import { useWatchlist } from "@/lib/watchlist";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -30,6 +31,7 @@ export const Route = createFileRoute("/")({
 
 function Dashboard() {
   const { data, isLoading, dataUpdatedAt, isFetching } = useMarketView();
+  const watchlist = useWatchlist();
   const [selected, setSelected] = useState<string | null>(null);
   const selectedRow = useMemo(
     () => data?.rows.find((r) => r.snap.symbol === selected) ?? null,
@@ -77,12 +79,12 @@ function Dashboard() {
           <SectorRotation sectors={data?.sectors} />
         </div>
 
-        <LazyDecisionBoard rows={data?.rows ?? []} onSelect={setSelected} />
+        <LazyDecisionBoard rows={data?.rows ?? []} onSelect={setSelected} watchlist={watchlist} />
 
         <TradePlansPanel plans={plans} isLoading={plansLoading} onSelect={setSelected} />
 
         <div className="grid grid-cols-1 lg:grid-cols-[1.6fr_1fr] gap-6">
-          <EarlyRadarTable rows={data?.rows ?? []} onSelect={setSelected} selected={selected} />
+          <EarlyRadarTable rows={data?.rows ?? []} onSelect={setSelected} selected={selected} watchlist={watchlist} />
           <CoinDeepDive row={selectedRow} />
         </div>
 
