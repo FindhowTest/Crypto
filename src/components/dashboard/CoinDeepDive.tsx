@@ -83,9 +83,9 @@ export function CoinDeepDive({ row, watchlist }: { row: CoinRow | null; watchlis
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+        <Metric label="Future" value={row.future} highlight={row.future >= 72} />
+        <Metric label="Explosion" value={row.explosion} highlight={row.explosion >= 72} />
         <Metric label="Smart" value={row.smartMoney} highlight={row.decision.action === "SMART MONEY"} />
-        <Metric label="NMS" value={row.nms} />
-        <Metric label="Momentum" value={row.momentum} />
         <Metric label="RS" value={row.decision.rsScore} highlight={row.decision.inverseStrength} />
         <Metric label="Trade" value={row.decision.finalScore} highlight />
         <Metric label="Exit" value={row.exitRisk.score} highlight={row.exitRisk.score >= 70} />
@@ -142,6 +142,10 @@ function DecisionCard({ row }: { row: CoinRow }) {
           </div>
         </div>
       </div>
+      <div className="mt-3 grid grid-cols-2 gap-2 text-xs font-mono">
+        <div className="rounded-md bg-background/55 p-2"><span className="text-muted-foreground">Future</span><span className="float-right text-primary">{row.future.toFixed(0)}</span></div>
+        <div className="rounded-md bg-background/55 p-2"><span className="text-muted-foreground">Explosion</span><span className="float-right text-bull">{row.explosion.toFixed(0)}</span></div>
+      </div>
       <div className="mt-3 text-xs text-muted-foreground">{row.decision.reasons.slice(0, 4).join(" · ")}</div>
     </div>
   );
@@ -172,8 +176,8 @@ function HunterTradeView({
 
   const { view, chart, levels, future, last } = model;
   const w = 980;
-  const h = 430;
-  const pad = { l: 58, r: 74, t: 24, b: 34 };
+  const h = 520;
+  const pad = { l: 58, r: 86, t: 28, b: 44 };
   const plotW = w - pad.l - pad.r;
   const plotH = h - pad.t - pad.b;
   const total = chart.length + future.length;
@@ -194,45 +198,51 @@ function HunterTradeView({
           <Legend color="bg-bear" label="Exit Risk" />
         </div>
       </div>
-      <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-[420px] block">
+      <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-[520px] block bg-[#07111f]">
         <defs>
           <linearGradient id="smartZone" x1="0" x2="1">
-            <stop offset="0" stopColor="hsl(var(--primary))" stopOpacity="0.08" />
-            <stop offset="1" stopColor="hsl(var(--primary))" stopOpacity="0.16" />
+            <stop offset="0" stopColor="#2563eb" stopOpacity="0.10" />
+            <stop offset="1" stopColor="#f59e0b" stopOpacity="0.18" />
           </linearGradient>
+          <filter id="chartGlow" x="-30%" y="-30%" width="160%" height="160%">
+            <feGaussianBlur stdDeviation="1.2" result="blur" />
+            <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
         </defs>
-        <rect x="0" y="0" width={w} height={h} fill="transparent" />
+        <rect x="0" y="0" width={w} height={h} fill="#07111f" />
         {[0, 0.25, 0.5, 0.75, 1].map((g) => {
           const yy = pad.t + g * plotH;
           const val = view.max - g * (view.max - view.min);
           return (
             <g key={g}>
-              <line x1={pad.l} x2={w - pad.r} y1={yy} y2={yy} stroke="hsl(var(--border))" strokeOpacity="0.42" />
-              <text x={w - pad.r + 8} y={yy + 4} fontSize="10" fill="hsl(var(--muted-foreground))" fontFamily="monospace">{fmt(val)}</text>
+              <line x1={pad.l} x2={w - pad.r} y1={yy} y2={yy} stroke="#334155" strokeOpacity="0.55" />
+              <text x={w - pad.r + 8} y={yy + 4} fontSize="10" fill="#94a3b8" fontFamily="monospace">{fmt(val)}</text>
             </g>
           );
         })}
 
         <rect x={x(Math.max(0, chart.length - 22))} y={y(levels.breakout)} width={x(total - 1) - x(Math.max(0, chart.length - 22))} height={Math.max(2, y(levels.invalidation) - y(levels.breakout))} fill="url(#smartZone)" rx="8" />
-        <text x={x(Math.max(0, chart.length - 20)) + 6} y={y(levels.breakout) - 7} fontSize="10" fill="hsl(var(--primary))" fontFamily="monospace">Smart Money / Setup Zone</text>
+        <text x={x(Math.max(0, chart.length - 20)) + 6} y={y(levels.breakout) - 7} fontSize="10" fill="#f59e0b" fontFamily="monospace">Smart Money / Setup Zone</text>
 
-        <LevelLine x1={pad.l} x2={w - pad.r} y={y(levels.resistance1)} label={`R1 ${fmt(levels.resistance1)}`} color="hsl(var(--bear))" />
-        <LevelLine x1={pad.l} x2={w - pad.r} y={y(levels.resistance2)} label={`R2 ${fmt(levels.resistance2)}`} color="hsl(var(--bear))" opacity={0.55} />
-        <LevelLine x1={pad.l} x2={w - pad.r} y={y(levels.support1)} label={`S1 ${fmt(levels.support1)}`} color="hsl(var(--bull))" />
-        <LevelLine x1={pad.l} x2={w - pad.r} y={y(levels.support2)} label={`S2 ${fmt(levels.support2)}`} color="hsl(var(--bull))" opacity={0.55} />
-        <LevelLine x1={pad.l} x2={w - pad.r} y={y(levels.breakout)} label={`Breakout ${fmt(levels.breakout)}`} color="hsl(var(--primary))" dashed />
-        <LevelLine x1={pad.l} x2={w - pad.r} y={y(levels.invalidation)} label={`Invalid ${fmt(levels.invalidation)}`} color="hsl(var(--destructive))" dashed />
+        <LevelLine x1={pad.l} x2={w - pad.r} y={y(levels.resistance1)} label={`R1 ${fmt(levels.resistance1)}`} color="#fb7185" />
+        <LevelLine x1={pad.l} x2={w - pad.r} y={y(levels.resistance2)} label={`R2 ${fmt(levels.resistance2)}`} color="#f43f5e" opacity={0.65} />
+        <LevelLine x1={pad.l} x2={w - pad.r} y={y(levels.support1)} label={`S1 ${fmt(levels.support1)}`} color="#34d399" />
+        <LevelLine x1={pad.l} x2={w - pad.r} y={y(levels.support2)} label={`S2 ${fmt(levels.support2)}`} color="#22c55e" opacity={0.65} />
+        <LevelLine x1={pad.l} x2={w - pad.r} y={y(levels.breakout)} label={`Breakout ${fmt(levels.breakout)}`} color="#f59e0b" dashed />
+        <LevelLine x1={pad.l} x2={w - pad.r} y={y(levels.invalidation)} label={`Invalid ${fmt(levels.invalidation)}`} color="#ef4444" dashed />
+        <LevelLine x1={pad.l} x2={w - pad.r} y={y(levels.channelUpper)} label={`Upper Ch ${fmt(levels.channelUpper)}`} color="#60a5fa" dashed opacity={0.55} />
+        <LevelLine x1={pad.l} x2={w - pad.r} y={y(levels.channelLower)} label={`Lower Ch ${fmt(levels.channelLower)}`} color="#60a5fa" dashed opacity={0.55} />
 
-        <Polyline data={chart.map((c, i) => [x(i), y(c.ema20)])} color="hsl(var(--primary))" opacity={0.9} />
-        <Polyline data={chart.map((c, i) => [x(i), y(c.ema50)])} color="hsl(var(--neutral))" opacity={0.8} />
-        <Polyline data={chart.map((c, i) => [x(i), y(c.ema200)])} color="hsl(var(--muted-foreground))" opacity={0.6} />
-        <Polyline data={chart.map((c, i) => [x(i), y(c.vwap)])} color="hsl(var(--warn))" opacity={0.75} dashed />
+        <Polyline data={chart.map((c, i) => [x(i), y(c.ema20)])} color="#f59e0b" opacity={0.95} />
+        <Polyline data={chart.map((c, i) => [x(i), y(c.ema50)])} color="#60a5fa" opacity={0.9} />
+        <Polyline data={chart.map((c, i) => [x(i), y(c.ema200)])} color="#a78bfa" opacity={0.85} />
+        <Polyline data={chart.map((c, i) => [x(i), y(c.vwap)])} color="#fb923c" opacity={0.9} dashed />
 
         {chart.map((c, i) => <Candle key={c.openTime} cx={x(i)} y={y} c={c} w={candleW} />)}
         {future.map((c, j) => <PredCandle key={j} cx={x(chart.length + j)} y={y} c={c} w={candleW} />)}
 
-        <line x1={x(chart.length - 1)} x2={x(chart.length - 1)} y1={pad.t} y2={h - pad.b} stroke="hsl(var(--border))" strokeDasharray="4 4" />
-        <text x={x(chart.length - 1) + 6} y={pad.t + 14} fontSize="10" fill="hsl(var(--muted-foreground))" fontFamily="monospace">Now</text>
+        <line x1={x(chart.length - 1)} x2={x(chart.length - 1)} y1={pad.t} y2={h - pad.b} stroke="#64748b" strokeDasharray="4 4" />
+        <text x={x(chart.length - 1) + 6} y={pad.t + 14} fontSize="10" fill="#94a3b8" fontFamily="monospace">Now</text>
 
         {row.exitRisk.score >= 70 && (
           <g>
@@ -241,8 +251,8 @@ function HunterTradeView({
           </g>
         )}
 
-        <text x={pad.l} y={h - 12} fontSize="10" fill="hsl(var(--muted-foreground))" fontFamily="monospace">Prediction candles: {FUTURE_CANDLES[tf]} future {tf} bars · Bull {bull.toFixed(0)}% / Bear {bear.toFixed(0)}%</text>
-        <text x={w - pad.r - 150} y={h - 12} fontSize="10" fill="hsl(var(--muted-foreground))" fontFamily="monospace">Last {fmt(last.close)}</text>
+        <text x={pad.l} y={h - 12} fontSize="10" fill="#94a3b8" fontFamily="monospace">Prediction candles: {FUTURE_CANDLES[tf]} future {tf} bars · Bull {bull.toFixed(0)}% / Bear {bear.toFixed(0)}%</text>
+        <text x={w - pad.r - 150} y={h - 12} fontSize="10" fill="#94a3b8" fontFamily="monospace">Last {fmt(last.close)}</text>
       </svg>
     </div>
   );
@@ -250,7 +260,8 @@ function HunterTradeView({
 
 function buildChartModel(candles: Kline[], row: CoinRow, tf: ChartTf, bull: number, bear: number) {
   if (candles.length < 60) return null;
-  const visible = candles.slice(-110);
+  // Mobile-first zoom: last 96 bars are enough for structure, avoid old outliers crushing the chart.
+  const visible = candles.slice(-96);
   const closes = visible.map((c) => c.close);
   const e20 = ema(closes, 20);
   const e50 = ema(closes, 50);
@@ -263,38 +274,42 @@ function buildChartModel(candles: Kline[], row: CoinRow, tf: ChartTf, bull: numb
     cumV += c.volume;
     return { ...c, ema20: e20[i], ema50: e50[i], ema200: e200[i], vwap: cumV ? cumPV / cumV : c.close };
   });
-  const recent = visible.slice(-48);
+  const recent = visible.slice(-56);
   const highs = recent.map((c) => c.high).sort((a, b) => b - a);
   const lows = recent.map((c) => c.low).sort((a, b) => a - b);
-  const resistance1 = highs[Math.min(4, highs.length - 1)];
-  const resistance2 = highs[Math.min(12, highs.length - 1)] ?? resistance1;
-  const support1 = lows[Math.min(4, lows.length - 1)];
-  const support2 = lows[Math.min(12, lows.length - 1)] ?? support1;
-  const breakout = Math.max(...recent.slice(-24).map((c) => c.high));
-  const invalidation = Math.min(...recent.slice(-24).map((c) => c.low));
+  const resistance1 = highs[Math.min(3, highs.length - 1)];
+  const resistance2 = highs[Math.min(9, highs.length - 1)] ?? resistance1;
+  const support1 = lows[Math.min(3, lows.length - 1)];
+  const support2 = lows[Math.min(9, lows.length - 1)] ?? support1;
+  const breakout = Math.max(...recent.slice(-28).map((c) => c.high));
+  const invalidation = Math.min(...recent.slice(-28).map((c) => c.low));
   const a = Math.max(atr(visible, 14), visible[visible.length - 1].close * 0.006);
   const last = visible[visible.length - 1];
   const future = buildFutureCandles(last.close, a, tf, bull, bear, FUTURE_CANDLES[tf]);
-  const allPrices = [
-    ...visible.flatMap((c) => [c.high, c.low]),
-    ...future.flatMap((c) => [c.high, c.low]),
-    resistance1,
-    resistance2,
-    support1,
-    support2,
-    breakout,
-    invalidation,
-  ];
-  const min = Math.min(...allPrices);
-  const max = Math.max(...allPrices);
-  const pad = (max - min) * 0.08 || last.close * 0.02;
-  return { chart, future, last, view: { min: min - pad, max: max + pad }, levels: { resistance1, resistance2, support1, support2, breakout, invalidation } };
+  const channelUpper = last.close + a * 3.2;
+  const channelLower = last.close - a * 3.2;
+  const focusPrices = [
+    ...visible.slice(-72).flatMap((c) => [c.high, c.low, c.close]),
+    ...future.flatMap((c) => [c.high, c.low, c.close]),
+    resistance1, resistance2, support1, support2, breakout, invalidation, channelUpper, channelLower, last.close,
+  ].filter(Number.isFinite).sort((a, b) => a - b);
+  const q = (pct: number) => focusPrices[Math.min(focusPrices.length - 1, Math.max(0, Math.floor(focusPrices.length * pct)))];
+  let min = q(0.02);
+  let max = q(0.98);
+  const center = last.close;
+  const minRange = Math.max(a * 7, center * 0.025);
+  if (max - min < minRange) {
+    min = center - minRange / 2;
+    max = center + minRange / 2;
+  }
+  const pad = (max - min) * 0.10 || last.close * 0.02;
+  return { chart, future, last, view: { min: min - pad, max: max + pad }, levels: { resistance1, resistance2, support1, support2, breakout, invalidation, channelUpper, channelLower } };
 }
 
 function buildFutureCandles(lastPrice: number, a: number, tf: ChartTf, bull: number, bear: number, count: number) {
   const dir = (bull - bear) / 100;
   const tfScale: Record<ChartTf, number> = { "5m": 0.6, "15m": 0.85, "1h": 1.25, "4h": 1.6, "1d": 2.2 };
-  const step = (a / lastPrice) * tfScale[tf] * (0.35 + Math.abs(dir));
+  const step = Math.min(0.035, (a / lastPrice) * tfScale[tf] * (0.18 + Math.abs(dir) * 0.55));
   const candles: Array<Pick<Kline, "open" | "high" | "low" | "close">> = [];
   let open = lastPrice;
   for (let i = 0; i < count; i++) {
@@ -312,27 +327,27 @@ function buildFutureCandles(lastPrice: number, a: number, tf: ChartTf, bull: num
 
 function Candle({ cx, y, c, w }: { cx: number; y: (v: number) => number; c: Kline; w: number }) {
   const up = c.close >= c.open;
-  const color = up ? "hsl(var(--bull))" : "hsl(var(--bear))";
+  const color = up ? "#22c55e" : "#ef4444";
   const yOpen = y(c.open);
   const yClose = y(c.close);
   const bodyY = Math.min(yOpen, yClose);
   const bodyH = Math.max(2, Math.abs(yOpen - yClose));
   return (
     <g>
-      <line x1={cx} x2={cx} y1={y(c.high)} y2={y(c.low)} stroke={color} strokeWidth="1.2" />
-      <rect x={cx - w / 2} y={bodyY} width={w} height={bodyH} rx="1" fill={color} opacity="0.9" />
+      <line x1={cx} x2={cx} y1={y(c.high)} y2={y(c.low)} stroke={color} strokeWidth="1.6" />
+      <rect x={cx - w / 2} y={bodyY} width={w} height={bodyH} rx="1" fill={color} opacity="1" filter="url(#chartGlow)" />
     </g>
   );
 }
 
 function PredCandle({ cx, y, c, w }: { cx: number; y: (v: number) => number; c: Pick<Kline, "open" | "high" | "low" | "close">; w: number }) {
   const up = c.close >= c.open;
-  const color = up ? "hsl(var(--primary))" : "hsl(var(--destructive))";
+  const color = up ? "#f59e0b" : "#fb7185";
   const yOpen = y(c.open);
   const yClose = y(c.close);
   return (
     <g opacity="0.82">
-      <line x1={cx} x2={cx} y1={y(c.high)} y2={y(c.low)} stroke={color} strokeWidth="1.1" strokeDasharray="3 3" />
+      <line x1={cx} x2={cx} y1={y(c.high)} y2={y(c.low)} stroke={color} strokeWidth="1.4" strokeDasharray="3 3" />
       <rect x={cx - w / 2} y={Math.min(yOpen, yClose)} width={w} height={Math.max(2, Math.abs(yOpen - yClose))} rx="1" fill={color} opacity="0.28" stroke={color} strokeDasharray="3 2" />
     </g>
   );

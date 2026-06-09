@@ -9,6 +9,7 @@ import {
   computeNms,
   computePotential,
   computeSmartMoneyScore,
+  computeFutureExplosion,
   classifyState,
   predictTransition,
   rollupSectors,
@@ -31,6 +32,8 @@ export interface CoinRow {
   potential: number;
   early: number;
   smartMoney: number;
+  future: number;
+  explosion: number;
   state: CoinState;
   transitions: Transition[];
   decision: TradeDecision;
@@ -108,6 +111,14 @@ async function fetchMarketView(): Promise<MarketView> {
       prev,
       btcPrev,
     }).score;
+    const predictive = computeFutureExplosion({
+      cur: snap,
+      nms,
+      momentum,
+      potential,
+      smartMoney,
+      btcCur,
+    });
     const earlyHist = EARLY_HISTORY.get(snap.symbol);
     const prevEarly =
       earlyHist && earlyHist.length > 0 ? earlyHist[earlyHist.length - 1] : undefined;
@@ -124,21 +135,35 @@ async function fetchMarketView(): Promise<MarketView> {
       nms,
       smartMoney,
     });
-    return { snap, nms, momentum, potential, early, smartMoney, state, transitions, exitRisk, prevEarly };
+    return { snap, nms, momentum, potential, early, smartMoney, future: predictive.future, explosion: predictive.explosion, state, transitions, exitRisk, prevEarly };
   });
 
   const sectors = rollupSectors(baseRows);
   const sectorRank = new Map(sectors.map((s) => [s.sector, s.rank]));
-  const rows: CoinRow[] = baseRows.map((row) => ({
-    ...row,
-    decision: buildTradeDecision({
-      ...row,
-      regime: regime.regime,
-      btcCur,
+  const rows: CoinRow[] = baseRows.map((row) => {
+    const predictive = computeFutureExplosion({
+      cur: row.snap,
+      nms: row.nms,
+      momentum: row.momentum,
+      potential: row.potential,
       smartMoney: row.smartMoney,
+      btcCur,
       sectorRank: sectorRank.get(row.snap.sector),
-    }),
-  }));
+    });
+    const enriched = { ...row, future: predictive.future, explosion: predictive.explosion };
+    return {
+      ...enriched,
+      decision: buildTradeDecision({
+        ...enriched,
+        regime: regime.regime,
+        btcCur,
+        smartMoney: row.smartMoney,
+        future: predictive.future,
+        explosion: predictive.explosion,
+        sectorRank: sectorRank.get(row.snap.sector),
+      }),
+    };
+  });
   return { regime, rows, sectors, updatedAt: Date.now() };
 }
 

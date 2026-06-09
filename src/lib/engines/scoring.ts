@@ -193,6 +193,55 @@ export function computeSmartMoneyScore(args: {
   };
 }
 
+
+// ---------- Future / Explosion Score ----------
+// Future Score answers: "is this likely to become stronger next?"
+// Explosion Score answers: "is there pre-pump pressure building now?"
+export interface PredictiveScores {
+  future: number;
+  explosion: number;
+}
+
+export function computeFutureExplosion(args: {
+  cur: CoinSnapshot;
+  nms: number;
+  momentum: number;
+  potential: number;
+  smartMoney: number;
+  btcCur?: CoinSnapshot;
+  sectorRank?: number;
+}): PredictiveScores {
+  const { cur, nms, momentum, potential, smartMoney, btcCur, sectorRank } = args;
+  const rs = computeRelativeStrengthScore(cur, btcCur);
+  const compression = computePriceCompression(cur);
+  const funding = computeFundingQuality(cur);
+  const sectorFlow = sectorRank === 1 ? 100 : sectorRank === 2 ? 88 : sectorRank === 3 ? 74 : sectorRank ? 55 : 50;
+
+  // Future should not simply reward already-fast momentum. It rewards pressure + room.
+  const momentumQuality = cur.pctChange24h > 14 ? Math.max(0, momentum - 25) : momentum;
+  const future = clamp(
+    nms * 0.22 +
+      smartMoney * 0.26 +
+      rs * 0.16 +
+      compression * 0.16 +
+      sectorFlow * 0.1 +
+      funding * 0.05 +
+      potential * 0.05,
+  );
+
+  // Explosion favors simultaneous money/volume/RS build-up while price is not too extended.
+  const prePumpBonus = cur.pctChange24h >= -2 && cur.pctChange24h <= 8 ? 8 : cur.pctChange24h > 15 ? -18 : 0;
+  const explosion = clamp(
+    nms * 0.32 +
+      smartMoney * 0.28 +
+      rs * 0.18 +
+      compression * 0.17 +
+      momentumQuality * 0.05 +
+      prePumpBonus,
+  );
+  return { future, explosion };
+}
+
 // ---------- Early Score ----------
 export interface EarlyComponents {
   nms: number;
@@ -279,6 +328,8 @@ export interface TradeDecision {
   regimeAdjusted: number;
   reasons: string[];
   smartMoneyScore: number;
+  futureScore: number;
+  explosionScore: number;
 }
 
 export interface ExitRisk {
@@ -304,6 +355,8 @@ export function buildTradeDecision(args: {
   momentum: number;
   potential: number;
   smartMoney: number;
+  future?: number;
+  explosion?: number;
   state: CoinState;
   transitions: Transition[];
   regime: Regime;
@@ -317,6 +370,8 @@ export function buildTradeDecision(args: {
     momentum,
     potential,
     smartMoney,
+    future = smartMoney,
+    explosion = smartMoney,
     state,
     transitions,
     regime,
@@ -347,12 +402,13 @@ export function buildTradeDecision(args: {
             : -35;
 
   const raw =
-    early * 0.24 +
-    smartMoney * 0.28 +
-    nms * 0.18 +
-    momentum * 0.14 +
-    rsScore * 0.1 +
-    transitionScore * 0.06;
+    future * 0.28 +
+    explosion * 0.22 +
+    smartMoney * 0.18 +
+    nms * 0.12 +
+    rsScore * 0.10 +
+    transitionScore * 0.07 +
+    momentum * 0.03;
   const finalScore = clamp(raw + regimeAdj + sectorBonus);
   const regimeAdjusted = clamp(raw + regimeAdj);
 
@@ -364,18 +420,18 @@ export function buildTradeDecision(args: {
   if (
     !badState &&
     regime !== "Panic" &&
-    finalScore >= 88 &&
-    nms >= 68 &&
-    momentum >= 70 &&
-    setupProb >= 0.55 &&
+    finalScore >= 86 &&
+    future >= 72 &&
+    explosion >= 72 &&
+    setupProb >= 0.48 &&
     !inverseStrength
   ) {
     grade = "A+";
     action = "ENTRY NOW";
-  } else if (!badState && finalScore >= 78 && nms >= 55 && momentum >= 58 && setupProb >= 0.42) {
+  } else if (!badState && finalScore >= 76 && future >= 65 && explosion >= 60 && setupProb >= 0.36) {
     grade = "A";
     action = "ENTRY NOW";
-  } else if (!badState && smartMoney >= 72 && nms >= 55 && potential >= 55 && notAlreadyRunning) {
+  } else if (!badState && smartMoney >= 68 && explosion >= 66 && potential >= 50 && notAlreadyRunning) {
     grade = "B";
     action = "SMART MONEY";
   } else if (
@@ -393,7 +449,7 @@ export function buildTradeDecision(args: {
   const reasons: string[] = [];
   reasons.push(`Regime ${regime}${inverseStrength ? " · RS override" : ""}`);
   reasons.push(
-    `Smart ${smartMoney.toFixed(0)} · RS ${rsScore.toFixed(0)} · NMS ${nms.toFixed(0)} · MOM ${momentum.toFixed(0)}`,
+    `Future ${future.toFixed(0)} · Explosion ${explosion.toFixed(0)} · Smart ${smartMoney.toFixed(0)} · RS ${rsScore.toFixed(0)}`,
   );
   reasons.push(
     `Transition ${(setupProb * 100).toFixed(0)}% setup/entry vs ${(weakProb * 100).toFixed(0)}% weakening`,
@@ -414,6 +470,8 @@ export function buildTradeDecision(args: {
     regimeAdjusted,
     reasons,
     smartMoneyScore: smartMoney,
+    futureScore: future,
+    explosionScore: explosion,
   };
 }
 
