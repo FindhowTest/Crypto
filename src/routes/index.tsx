@@ -85,7 +85,7 @@ function Dashboard() {
 
         <div className="grid grid-cols-1 lg:grid-cols-[1.6fr_1fr] gap-6">
           <EarlyRadarTable rows={data?.rows ?? []} onSelect={setSelected} selected={selected} watchlist={watchlist} />
-          <CoinDeepDive row={selectedRow} />
+          <CoinDeepDive row={selectedRow} watchlist={watchlist} />
         </div>
 
         <footer className="text-[10px] text-muted-foreground text-center pt-4 pb-8 font-mono">

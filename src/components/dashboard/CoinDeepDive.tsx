@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 import type { CoinRow } from "@/lib/market-view";
 import type { useWatchlist } from "@/lib/watchlist";
 
-export function CoinDeepDive({ row, watchlist }: { row: CoinRow | null; watchlist: ReturnType<typeof useWatchlist> }) {
+export function CoinDeepDive({ row, watchlist }: { row: CoinRow | null; watchlist?: ReturnType<typeof useWatchlist> }) {
   const { data, isLoading } = useMTF(row?.snap.symbol ?? null);
 
   if (!row) {
@@ -30,11 +30,11 @@ export function CoinDeepDive({ row, watchlist }: { row: CoinRow | null; watchlis
             <h2 className="font-display text-2xl font-semibold font-mono">{row.snap.base}USDT</h2>
             <button
               type="button"
-              onClick={() => watchlist.toggle(row.snap.symbol)}
-              className={cn("text-xl", watchlist.set.has(row.snap.symbol) ? "text-primary" : "text-muted-foreground")}
+              onClick={() => watchlist?.toggle(row.snap.symbol)}
+              className={cn("text-xl", watchlist?.set?.has(row.snap.symbol) ? "text-primary" : "text-muted-foreground")}
               title="加入/移除自選"
             >
-              {watchlist.set.has(row.snap.symbol) ? "★" : "☆"}
+              {watchlist?.set?.has(row.snap.symbol) ? "★" : "☆"}
             </button>
           </div>
         </div>
