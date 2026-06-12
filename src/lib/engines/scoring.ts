@@ -12,6 +12,9 @@ export interface CoinSnapshot {
   base: string;
   sector: Sector;
   price: number;
+  openPrice: number;
+  highPrice: number;
+  lowPrice: number;
   pctChange24h: number;
   quoteVolume24h: number;
   fundingRate: number;
@@ -30,6 +33,9 @@ export function buildSnapshots(tickers: Ticker24h[], premiums: PremiumIndex[]): 
         base: t.symbol.replace(/USDT$/, ""),
         sector: sectorOf(t.symbol),
         price: +t.lastPrice,
+        openPrice: +t.openPrice,
+        highPrice: +t.highPrice,
+        lowPrice: +t.lowPrice,
         pctChange24h: +t.priceChangePercent,
         quoteVolume24h: +t.quoteVolume,
         fundingRate: +p.lastFundingRate,
@@ -118,13 +124,115 @@ export function computePotential(cur: CoinSnapshot, btcCur?: CoinSnapshot): numb
   return clamp(sLiq * 0.35 + sFund * 0.3 + sRs * 0.35);
 }
 
+
+// ---------- Breakout / Future / Explosion (Truth Mode, free public data) ----------
+// These scores use only Binance public data + optional free alt-flow data.
+// No whale/holder/chain metric is fabricated. Missing unavailable data is treated as neutral.
+export interface AltFlowLite {
+  score: number; // 0..100
+  btcDominance?: number;
+  ethDominance?: number;
+  source?: string;
+}
+
+export function computeResistanceDistanceScore(cur: CoinSnapshot): number {
+  const range = Math.max(1e-12, cur.highPrice - cur.lowPrice);
+  const distanceToHigh = Math.max(0, cur.highPrice - cur.price) / range;
+  // Near high but not too extended = better breakout proximity.
+  return clamp(100 - distanceToHigh * 140);
+}
+
+export function computeTrendQuality(cur: CoinSnapshot): number {
+  const fromOpen = cur.openPrice > 0 ? ((cur.price - cur.openPrice) / cur.openPrice) * 100 : 0;
+  const range = Math.max(1e-12, cur.highPrice - cur.lowPrice);
+  const closeLocation = (cur.price - cur.lowPrice) / range;
+  return clamp(norm(fromOpen, -4, 10) * 0.45 + closeLocation * 100 * 0.55);
+}
+
+export function computeBreakoutScore(args: {
+  cur: CoinSnapshot;
+  nms: number;
+  btcCur?: CoinSnapshot;
+  prev?: CoinSnapshot;
+  btcPrev?: CoinSnapshot;
+}): number {
+  const { cur, nms, btcCur, prev, btcPrev } = args;
+  const compression = computePriceCompression(cur);
+  const volumeExpansion = nms;
+  const resistanceDistance = computeResistanceDistanceScore(cur);
+  let rsAccel = computeRelativeStrengthScore(cur, btcCur);
+  if (btcCur && btcPrev && prev) {
+    const myDelta = ((cur.price - prev.price) / prev.price) * 100;
+    const btcDelta = ((btcCur.price - btcPrev.price) / btcPrev.price) * 100;
+    rsAccel = norm(myDelta - btcDelta, -1.5, 4.5);
+  }
+  const trendQuality = computeTrendQuality(cur);
+  return clamp(
+    compression * 0.35 +
+      volumeExpansion * 0.25 +
+      resistanceDistance * 0.2 +
+      rsAccel * 0.1 +
+      trendQuality * 0.1,
+  );
+}
+
+export function computeCurrentStrength(args: {
+  cur: CoinSnapshot;
+  momentum: number;
+  btcCur?: CoinSnapshot;
+}): number {
+  const { cur, momentum, btcCur } = args;
+  const rs = computeRelativeStrengthScore(cur, btcCur);
+  const trend = computeTrendQuality(cur);
+  return clamp(momentum * 0.4 + rs * 0.35 + trend * 0.25);
+}
+
+export function computeFutureProbabilityV2(args: {
+  smartMoney: number;
+  breakout: number;
+  rsScore: number;
+  altFlow?: AltFlowLite;
+  regime: Regime;
+  sectorRank?: number;
+  patternWinRate?: number;
+}): number {
+  const { smartMoney, breakout, rsScore, altFlow, regime, sectorRank } = args;
+  const pattern = args.patternWinRate ?? 50;
+  const regimeScore = regime === "Bull" ? 85 : regime === "Range" ? 62 : regime === "Bear" ? 42 : 25;
+  const sectorFlow = sectorRank === 1 ? 90 : sectorRank === 2 ? 78 : sectorRank === 3 ? 68 : sectorRank ? 55 : 50;
+  const alt = altFlow?.score ?? 50;
+  // Free-data version: future probability avoids fake holder/whale inputs.
+  return clamp(
+    smartMoney * 0.28 +
+      breakout * 0.23 +
+      alt * 0.15 +
+      rsScore * 0.14 +
+      pattern * 0.1 +
+      sectorFlow * 0.07 +
+      regimeScore * 0.03,
+  );
+}
+
+export function computeExplosionScore(args: {
+  cur: CoinSnapshot;
+  nms: number;
+  breakout: number;
+  rsScore: number;
+}): number {
+  const { cur, nms, breakout, rsScore } = args;
+  const compression = computePriceCompression(cur);
+  const surge = nms;
+  const latePenalty = cur.pctChange24h > 15 ? 25 : cur.pctChange24h > 9 ? 12 : 0;
+  return clamp(surge * 0.35 + breakout * 0.25 + compression * 0.2 + rsScore * 0.2 - latePenalty);
+}
+
 // ---------- Smart Money Score ----------
 // Pre-pump detector: looks for money entering before price has already run.
 // This intentionally rewards accumulation/compression and penalizes overheated 24h moves.
 export interface SmartMoneyComponents {
-  oiAccel: number; // 0..100 proxy currently derived from NMS/RS until per-symbol OI history is cached
-  volumeAccel: number; // 0..100
-  rsAccel: number; // 0..100
+  oiAccel: number; // 0..100; neutral unless real OI history is supplied
+  volumeAccel: number; // 0..100 real Binance volume acceleration
+  rsAccel: number; // 0..100 real relative-strength acceleration
   fundingQuality: number; // 0..100
   priceCompression: number; // 0..100, high = price has not run too far yet
 }
@@ -157,6 +265,7 @@ export function computeSmartMoneyScore(args: {
   btcCur?: CoinSnapshot;
   prev?: CoinSnapshot;
   btcPrev?: CoinSnapshot;
+  oiAccel?: number;
 }): { score: number; components: SmartMoneyComponents } {
   const { cur, nms, momentum, btcCur, prev, btcPrev } = args;
   const fundingQuality = computeFundingQuality(cur);
@@ -170,14 +279,12 @@ export function computeSmartMoneyScore(args: {
     rsAccelScore = norm(myDelta - btcDelta, -1.5, 4.5);
   }
 
-  // True OI acceleration for 600+ symbols is intentionally not fetched here to avoid rate-limit issues.
-  // Proxy it with new-money + RS while keeping the component explicit for later replacement.
-  const oiAccel = clamp(nms * 0.65 + rsAccelScore * 0.35);
+  // Truth Mode: use real Binance OI history when supplied; otherwise neutral at 50.
+  const oiAccel = args.oiAccel ?? 50;
   const volumeAccel = nms;
 
-  // Smart Money emphasizes "money in before price runs".
-  // Momentum is lightly penalized if too high because it often means the move is already obvious.
-  const latePenalty = cur.pctChange24h > 12 || momentum > 88 ? 18 : cur.pctChange24h > 8 ? 10 : 0;
+  // Smart Money emphasizes real observable flow before price runs.
+  const latePenalty = cur.pctChange24h > 12 || momentum > 88 ? 22 : cur.pctChange24h > 8 ? 12 : 0;
   const score = clamp(
     oiAccel * 0.3 +
       volumeAccel * 0.25 +
@@ -191,55 +298,6 @@ export function computeSmartMoneyScore(args: {
     score,
     components: { oiAccel, volumeAccel, rsAccel: rsAccelScore, fundingQuality, priceCompression },
   };
-}
-
-
-// ---------- Future / Explosion Score ----------
-// Future Score answers: "is this likely to become stronger next?"
-// Explosion Score answers: "is there pre-pump pressure building now?"
-export interface PredictiveScores {
-  future: number;
-  explosion: number;
-}
-
-export function computeFutureExplosion(args: {
-  cur: CoinSnapshot;
-  nms: number;
-  momentum: number;
-  potential: number;
-  smartMoney: number;
-  btcCur?: CoinSnapshot;
-  sectorRank?: number;
-}): PredictiveScores {
-  const { cur, nms, momentum, potential, smartMoney, btcCur, sectorRank } = args;
-  const rs = computeRelativeStrengthScore(cur, btcCur);
-  const compression = computePriceCompression(cur);
-  const funding = computeFundingQuality(cur);
-  const sectorFlow = sectorRank === 1 ? 100 : sectorRank === 2 ? 88 : sectorRank === 3 ? 74 : sectorRank ? 55 : 50;
-
-  // Future should not simply reward already-fast momentum. It rewards pressure + room.
-  const momentumQuality = cur.pctChange24h > 14 ? Math.max(0, momentum - 25) : momentum;
-  const future = clamp(
-    nms * 0.22 +
-      smartMoney * 0.26 +
-      rs * 0.16 +
-      compression * 0.16 +
-      sectorFlow * 0.1 +
-      funding * 0.05 +
-      potential * 0.05,
-  );
-
-  // Explosion favors simultaneous money/volume/RS build-up while price is not too extended.
-  const prePumpBonus = cur.pctChange24h >= -2 && cur.pctChange24h <= 8 ? 8 : cur.pctChange24h > 15 ? -18 : 0;
-  const explosion = clamp(
-    nms * 0.32 +
-      smartMoney * 0.28 +
-      rs * 0.18 +
-      compression * 0.17 +
-      momentumQuality * 0.05 +
-      prePumpBonus,
-  );
-  return { future, explosion };
 }
 
 // ---------- Early Score ----------
@@ -328,8 +386,12 @@ export interface TradeDecision {
   regimeAdjusted: number;
   reasons: string[];
   smartMoneyScore: number;
-  futureScore: number;
+  futureProbability: number;
   explosionScore: number;
+  currentStrength: number;
+  patternWinRate: number;
+  signal: "STRONG BUY" | "BUY" | "WATCH" | "REDUCE" | "STRONG SELL";
+  confidence: number;
 }
 
 export interface ExitRisk {
@@ -355,13 +417,17 @@ export function buildTradeDecision(args: {
   momentum: number;
   potential: number;
   smartMoney: number;
-  future?: number;
-  explosion?: number;
+  breakoutScore?: number;
+  futureProbability?: number;
+  explosionScore?: number;
+  currentStrength?: number;
   state: CoinState;
   transitions: Transition[];
   regime: Regime;
   btcCur?: CoinSnapshot;
   sectorRank?: number;
+  altFlow?: AltFlowLite;
+  patternWinRate?: number;
 }): TradeDecision {
   const {
     snap,
@@ -370,8 +436,6 @@ export function buildTradeDecision(args: {
     momentum,
     potential,
     smartMoney,
-    future = smartMoney,
-    explosion = smartMoney,
     state,
     transitions,
     regime,
@@ -379,6 +443,11 @@ export function buildTradeDecision(args: {
     sectorRank,
   } = args;
   const rsScore = computeRelativeStrengthScore(snap, btcCur);
+  const breakoutScore = args.breakoutScore ?? computeBreakoutScore({ cur: snap, nms, btcCur });
+  const currentStrength = args.currentStrength ?? computeCurrentStrength({ cur: snap, momentum, btcCur });
+  const patternWinRate = args.patternWinRate ?? 50;
+  const futureProbability = args.futureProbability ?? computeFutureProbabilityV2({ smartMoney, breakout: breakoutScore, rsScore, altFlow: args.altFlow, regime, sectorRank, patternWinRate });
+  const explosionScore = args.explosionScore ?? computeExplosionScore({ cur: snap, nms, breakout: breakoutScore, rsScore });
   const setupProb =
     topTransitionProb(transitions, "Setup") + topTransitionProb(transitions, "Entry");
   const weakProb = topTransitionProb(transitions, "Weakening");
@@ -401,47 +470,48 @@ export function buildTradeDecision(args: {
             ? -12
             : -35;
 
+  // V31 Truth Mode ranking: prioritize next-step probability over current strength.
   const raw =
-    future * 0.28 +
-    explosion * 0.22 +
-    smartMoney * 0.18 +
-    nms * 0.12 +
-    rsScore * 0.10 +
-    transitionScore * 0.07 +
-    momentum * 0.03;
-  const finalScore = clamp(raw + regimeAdj + sectorBonus);
-  const regimeAdjusted = clamp(raw + regimeAdj);
+    futureProbability * 0.38 +
+    explosionScore * 0.23 +
+    transitionScore * 0.14 +
+    patternWinRate * 0.1 +
+    rsScore * 0.08 +
+    smartMoney * 0.07;
+  const finalScore = clamp(raw + regimeAdj * 0.6 + sectorBonus);
+  const regimeAdjusted = clamp(raw + regimeAdj * 0.6);
 
   const badState = state === "Weakening" || weakProb > 0.48;
   let grade: TradeGrade = "D";
   let action: TradeAction = "NO TRADE";
 
   const notAlreadyRunning = snap.pctChange24h < 10 && momentum < 82;
-  if (
-    !badState &&
-    regime !== "Panic" &&
-    finalScore >= 86 &&
-    future >= 72 &&
-    explosion >= 72 &&
-    setupProb >= 0.48 &&
-    !inverseStrength
-  ) {
-    grade = "A+";
+  const confidence = clamp(
+    Math.max(futureProbability, explosionScore) * 0.45 +
+      (100 - Math.abs(futureProbability - explosionScore)) * 0.2 +
+      transitionScore * 0.2 +
+      rsScore * 0.15,
+  );
+
+  let signal: TradeDecision["signal"] = "WATCH";
+  if (weakProb >= 0.55 || args.snap.pctChange24h < -12) signal = "STRONG SELL";
+  else if (args.snap.pctChange24h < -6 || confidence < 35) signal = "REDUCE";
+  else if (futureProbability >= 78 && explosionScore >= 75 && confidence >= 65 && !badState) signal = "STRONG BUY";
+  else if (futureProbability >= 68 && explosionScore >= 62 && confidence >= 55 && !badState) signal = "BUY";
+
+  if (signal === "STRONG BUY" && finalScore >= 80 && setupProb >= 0.38) {
+    grade = inverseStrength ? "A" : "A+";
     action = "ENTRY NOW";
-  } else if (!badState && finalScore >= 76 && future >= 65 && explosion >= 60 && setupProb >= 0.36) {
+  } else if (signal === "BUY" && finalScore >= 68) {
     grade = "A";
     action = "ENTRY NOW";
-  } else if (!badState && smartMoney >= 68 && explosion >= 66 && potential >= 50 && notAlreadyRunning) {
+  } else if (!badState && futureProbability >= 64 && explosionScore >= 58 && notAlreadyRunning) {
     grade = "B";
     action = "SMART MONEY";
-  } else if (
-    !badState &&
-    finalScore >= 64 &&
-    (state === "Building" || state === "Setup" || setupProb >= 0.34)
-  ) {
+  } else if (!badState && (futureProbability >= 56 || setupProb >= 0.34 || state === "Setup")) {
     grade = "B";
     action = "SETUP";
-  } else if ((finalScore >= 48 || smartMoney >= 58) && state !== "Weakening") {
+  } else if ((finalScore >= 45 || smartMoney >= 55) && state !== "Weakening") {
     grade = "C";
     action = "WATCHLIST";
   }
@@ -449,7 +519,7 @@ export function buildTradeDecision(args: {
   const reasons: string[] = [];
   reasons.push(`Regime ${regime}${inverseStrength ? " · RS override" : ""}`);
   reasons.push(
-    `Future ${future.toFixed(0)} · Explosion ${explosion.toFixed(0)} · Smart ${smartMoney.toFixed(0)} · RS ${rsScore.toFixed(0)}`,
+    `Future ${futureProbability.toFixed(0)} · Explosion ${explosionScore.toFixed(0)} · Pattern ${patternWinRate.toFixed(0)} · Current ${currentStrength.toFixed(0)} · RS ${rsScore.toFixed(0)}`,
   );
   reasons.push(
     `Transition ${(setupProb * 100).toFixed(0)}% setup/entry vs ${(weakProb * 100).toFixed(0)}% weakening`,
@@ -470,8 +540,12 @@ export function buildTradeDecision(args: {
     regimeAdjusted,
     reasons,
     smartMoneyScore: smartMoney,
-    futureScore: future,
-    explosionScore: explosion,
+    futureProbability,
+    explosionScore,
+    currentStrength,
+    patternWinRate,
+    signal,
+    confidence,
   };
 }
 

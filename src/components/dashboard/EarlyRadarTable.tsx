@@ -22,7 +22,7 @@ export function EarlyRadarTable({
   selected: string | null;
   watchlist: ReturnType<typeof useWatchlist>;
 }) {
-  const top = [...rows].sort((a, b) => b.decision.finalScore - a.decision.finalScore).slice(0, 50);
+  const top = [...rows].sort((a, b) => b.decision.futureProbability - a.decision.futureProbability).slice(0, 50);
   return (
     <div className="rounded-xl border bg-card overflow-hidden">
       <div className="px-6 py-4 border-b flex items-baseline justify-between">
@@ -33,7 +33,7 @@ export function EarlyRadarTable({
           <h2 className="font-display text-2xl font-semibold">全市場掃描明細</h2>
         </div>
         <div className="text-xs text-muted-foreground font-mono">
-          Top 50 · sorted by Trade Score
+          Top 50 · sorted by Future Probability
         </div>
       </div>
       <div className="overflow-x-auto">
@@ -43,11 +43,13 @@ export function EarlyRadarTable({
               <th className="text-left px-4 py-2">Symbol</th>
               <th className="text-left px-2 py-2">Sector</th>
               <th className="text-right px-2 py-2">24h %</th>
+              <th className="text-right px-2 py-2">Future</th>
+              <th className="text-right px-2 py-2">Explode</th>
+              <th className="text-right px-2 py-2">Current</th>
               <th className="text-right px-2 py-2">Smart</th>
-              <th className="text-right px-2 py-2">NMS</th>
-              <th className="text-right px-2 py-2">Mom</th>
-              <th className="text-right px-2 py-2">Pot</th>
-              <th className="text-right px-2 py-2">Early</th>
+              <th className="text-right px-2 py-2">RS</th>
+              <th className="text-right px-2 py-2">Pattern</th>
+              <th className="text-right px-2 py-2">OI</th>
               <th className="text-left px-3 py-2">State</th>
               <th className="text-left px-3 py-2">Next</th>
               <th className="text-right px-2 py-2">Exit</th>
@@ -90,15 +92,13 @@ export function EarlyRadarTable({
                     {r.snap.pctChange24h >= 0 ? "+" : ""}
                     {r.snap.pctChange24h.toFixed(2)}%
                   </td>
-                  <td className="px-2 py-2 font-mono text-right font-semibold text-primary">
-                    {r.smartMoney.toFixed(0)}
-                  </td>
-                  <td className="px-2 py-2 font-mono text-right">{r.nms.toFixed(0)}</td>
-                  <td className="px-2 py-2 font-mono text-right">{r.momentum.toFixed(0)}</td>
-                  <td className="px-2 py-2 font-mono text-right">{r.potential.toFixed(0)}</td>
-                  <td className="px-2 py-2 font-mono text-right font-semibold text-primary">
-                    {r.early.toFixed(0)}
-                  </td>
+                  <td className="px-2 py-2 font-mono text-right font-semibold text-primary">{r.decision.futureProbability.toFixed(0)}</td>
+                  <td className="px-2 py-2 font-mono text-right">{r.decision.explosionScore.toFixed(0)}</td>
+                  <td className="px-2 py-2 font-mono text-right">{r.decision.currentStrength.toFixed(0)}</td>
+                  <td className="px-2 py-2 font-mono text-right">{r.smartMoney.toFixed(0)}</td>
+                  <td className="px-2 py-2 font-mono text-right">{r.decision.rsScore.toFixed(0)}</td>
+                  <td className="px-2 py-2 font-mono text-right text-primary">{r.pattern.winRate.toFixed(0)}</td>
+                  <td className="px-2 py-2 font-mono text-right">{r.derivative.oiAccel.toFixed(0)}</td>
                   <td className="px-3 py-2">
                     <span
                       className={cn(
@@ -130,7 +130,7 @@ export function EarlyRadarTable({
                                 : "bg-bear/10 text-bear",
                       )}
                     >
-                      {r.decision.grade} · {r.decision.finalScore.toFixed(0)}
+                      {r.decision.grade} · {r.decision.futureProbability.toFixed(0)}
                     </span>
                   </td>
                 </tr>

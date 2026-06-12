@@ -63,6 +63,14 @@ export interface OpenInterestHist {
   timestamp: number;
 }
 
+export interface GlobalLongShortRatio {
+  symbol: string;
+  longShortRatio: string;
+  longAccount: string;
+  shortAccount: string;
+  timestamp: number;
+}
+
 export const getAllTickers24h = () =>
   get<Ticker24h[]>("/fapi/v1/ticker/24hr").then(arr => arr.filter(t => t.symbol.endsWith("USDT")));
 
@@ -83,3 +91,6 @@ export async function getKlines(symbol: string, interval: Interval, limit = 200)
 
 export const getOIHist = (symbol: string, period: "5m" | "15m" | "30m" | "1h" | "2h" | "4h" | "6h" | "12h" | "1d" = "5m", limit = 30) =>
   get<OpenInterestHist[]>("/futures/data/openInterestHist", { symbol, period, limit });
+
+export const getGlobalLongShortRatio = (symbol: string, period: "5m" | "15m" | "30m" | "1h" | "2h" | "4h" | "6h" | "12h" | "1d" = "5m", limit = 30) =>
+  get<GlobalLongShortRatio[]>("/futures/data/globalLongShortAccountRatio", { symbol, period, limit });

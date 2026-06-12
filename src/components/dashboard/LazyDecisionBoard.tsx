@@ -46,7 +46,7 @@ function fmtPct(n: number) {
 function topRows(rows: CoinRow[], action: TradeAction, limit: number) {
   return rows
     .filter((r) => r.decision.action === action)
-    .sort((a, b) => b.decision.finalScore - a.decision.finalScore)
+    .sort((a, b) => b.decision.futureProbability - a.decision.futureProbability)
     .slice(0, limit);
 }
 
@@ -69,11 +69,11 @@ export function LazyDecisionBoard({
     .slice(0, 8);
 
   const top = [...entries, ...smart]
-    .sort((a, b) => b.decision.finalScore - a.decision.finalScore)
+    .sort((a, b) => b.decision.futureProbability - a.decision.futureProbability)
     .slice(0, 3);
   const watched = rows
     .filter((r) => watchlist.set.has(r.snap.symbol))
-    .sort((a, b) => b.decision.finalScore - a.decision.finalScore);
+    .sort((a, b) => b.decision.futureProbability - a.decision.futureProbability);
 
   return (
     <div className="space-y-6">
@@ -255,23 +255,24 @@ function DecisionCard({ row, onSelect, watchlist }: { row: CoinRow; onSelect: (s
         </div>
         <div className="text-right font-mono">
           <div className={cn("text-2xl font-bold", strong ? "text-primary" : "text-foreground")}>
-            {d.finalScore.toFixed(0)}
+            {d.futureProbability.toFixed(0)}
           </div>
-          <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Trade</div>
+          <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Future</div>
         </div>
       </div>
 
-      <div className="grid grid-cols-5 gap-2 mt-4">
-        <Mini label="Smart" value={row.smartMoney} highlight={d.action === "SMART MONEY"} />
-        <Mini label="NMS" value={row.nms} />
-        <Mini label="RS" value={d.rsScore} highlight={d.inverseStrength} />
-        <Mini label="Early" value={row.early} />
+      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mt-4">
+        <Mini label="Future" value={d.futureProbability} highlight />
+        <Mini label="Explode" value={d.explosionScore} highlight={d.explosionScore >= 75} />
+        <Mini label="Pattern" value={row.pattern.winRate} highlight={row.pattern.winRate >= 68} />
+        <Mini label="Conf" value={d.confidence} />
+        <Mini label="OI" value={row.derivative.oiAccel} highlight={row.derivative.oiAccel >= 70} />
         <Mini label="Exit" value={row.exitRisk.score} highlight={row.exitRisk.score >= 70} />
       </div>
 
       <div className="mt-3 text-xs font-mono text-muted-foreground flex flex-wrap gap-x-3 gap-y-1">
         <span>
-          State <b className="text-foreground">{row.state}</b>
+          Signal <b className="text-foreground">{d.signal}</b> · State <b className="text-foreground">{row.state}</b>
         </span>
         {next && (
           <span>
@@ -282,6 +283,7 @@ function DecisionCard({ row, onSelect, watchlist }: { row: CoinRow; onSelect: (s
           </span>
         )}
         {d.inverseStrength && <span className="text-primary">RS Override</span>}
+        {row.pattern.source === "binance-klines" && <span>Pattern {row.pattern.winRate.toFixed(0)}%</span>}
       </div>
 
       <div className="mt-2 text-[11px] text-muted-foreground line-clamp-2">

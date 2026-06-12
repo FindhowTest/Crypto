@@ -1,5 +1,6 @@
 import { cn } from "@/lib/utils";
 import type { BtcRegime, Regime } from "@/lib/engines/regime";
+import type { AltFlow } from "@/lib/alt-flow";
 
 const STYLE: Record<Regime, { bg: string; border: string; text: string; label: string }> = {
   Bull:  { bg: "bg-bull/10", border: "border-[color:var(--bull)]/40",    text: "text-bull",  label: "BULL" },
@@ -8,7 +9,7 @@ const STYLE: Record<Regime, { bg: string; border: string; text: string; label: s
   Panic: { bg: "bg-bear/10", border: "border-[color:var(--panic)]/60",   text: "text-[color:var(--panic)]", label: "PANIC" },
 };
 
-export function MarketCard({ regime }: { regime: BtcRegime | undefined }) {
+export function MarketCard({ regime, altFlow }: { regime: BtcRegime | undefined; altFlow?: AltFlow }) {
   if (!regime) return <Skeleton />;
   const st = STYLE[regime.regime];
   return (
@@ -41,6 +42,18 @@ export function MarketCard({ regime }: { regime: BtcRegime | undefined }) {
             </div>
           </div>
         ))}
+      </div>
+
+      <div className="mt-4 rounded-lg border border-border/50 bg-muted/30 px-3 py-3">
+        <div className="flex items-baseline justify-between gap-3">
+          <div>
+            <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Altcoin Flow</div>
+            <div className="font-mono text-lg font-bold text-primary">{altFlow ? altFlow.score.toFixed(0) : "—"}</div>
+          </div>
+          <div className="text-right text-[10px] text-muted-foreground max-w-[70%]">
+            {altFlow?.reason ?? "CoinGecko global market data loading…"}
+          </div>
+        </div>
       </div>
 
       <ul className="mt-4 space-y-1 text-xs text-muted-foreground">

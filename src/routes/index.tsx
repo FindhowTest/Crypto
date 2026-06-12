@@ -9,6 +9,7 @@ import { CoinDeepDive } from "@/components/dashboard/CoinDeepDive";
 import { TradePlansPanel } from "@/components/dashboard/TradePlansPanel";
 import { useTradePlans } from "@/lib/trade-hook";
 import { useWatchlist } from "@/lib/watchlist";
+import { PwaInstallButton } from "@/components/PwaInstallButton";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -52,10 +53,10 @@ function Dashboard() {
             </div>
             <div>
               <div className="font-display text-lg font-bold tracking-tight">
-                Hunter AI <span className="text-primary">V21</span>
+                Hunter AI <span className="text-primary">V31</span>
               </div>
               <div className="text-[10px] uppercase tracking-widest text-muted-foreground">
-                Pre-Pump Prediction System
+                Truth Data Prediction System
               </div>
             </div>
           </div>
@@ -63,6 +64,7 @@ function Dashboard() {
             <span>{isFetching ? "⟳ syncing" : "● live"}</span>
             <span>{dataUpdatedAt ? new Date(dataUpdatedAt).toLocaleTimeString() : "—"}</span>
             <span>{data ? `${data.rows.length} symbols` : "—"}</span>
+            <PwaInstallButton />
           </div>
         </div>
       </header>
@@ -75,7 +77,7 @@ function Dashboard() {
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_1.3fr] gap-6">
-          <MarketCard regime={data?.regime} />
+          <MarketCard regime={data?.regime} altFlow={data?.altFlow} />
           <SectorRotation sectors={data?.sectors} />
         </div>
 
@@ -89,9 +91,7 @@ function Dashboard() {
         </div>
 
         <footer className="text-[10px] text-muted-foreground text-center pt-4 pb-8 font-mono">
-          Data: Binance USDT-M Futures public API · Polling 60s · V21 smart money mode: Entry Now /
-          Setup / Smart Money / Watchlist · BTC Regime is risk coefficient, RS Override allows
-          inverse-strength coins
+          Data: Binance USDT-M Futures public API · Polling 60s · V31 truth mode: free public data only · Binance price/volume/OI/funding + CoinGecko BTC.D/TOTAL · no fake whale/holder proxy
         </footer>
       </main>
     </div>
