@@ -9,7 +9,6 @@ import { CoinDeepDive } from "@/components/dashboard/CoinDeepDive";
 import { TradePlansPanel } from "@/components/dashboard/TradePlansPanel";
 import { useTradePlans } from "@/lib/trade-hook";
 import { useWatchlist } from "@/lib/watchlist";
-import { PwaInstallButton } from "@/components/PwaInstallButton";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -64,7 +63,6 @@ function Dashboard() {
             <span>{isFetching ? "⟳ syncing" : "● live"}</span>
             <span>{dataUpdatedAt ? new Date(dataUpdatedAt).toLocaleTimeString() : "—"}</span>
             <span>{data ? `${data.rows.length} symbols` : "—"}</span>
-            <PwaInstallButton />
           </div>
         </div>
       </header>

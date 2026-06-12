@@ -77,14 +77,14 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Hunter AI V32" },
-      { name: "description", content: "Truth-mode predictive crypto trading cockpit with Binance and free public data" },
-      { name: "theme-color", content: "#050816" },
+      { title: "Hunter AI V20" },
+      { name: "description", content: "Lazy predictive trading dashboard for Binance USDT-M futures" },
+      { name: "theme-color", content: "#f59e0b" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-title", content: "Hunter AI" },
       { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
-      { property: "og:title", content: "Hunter AI V32" },
-      { property: "og:description", content: "Truth-mode predictive crypto trading cockpit" },
+      { property: "og:title", content: "Hunter AI V20" },
+      { property: "og:description", content: "Lazy predictive trading dashboard" },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
       { name: "twitter:site", content: "@Lovable" },
@@ -112,7 +112,7 @@ function RootShell({ children }: { children: ReactNode }) {
       </head>
       <body>
         {children}
-        <script dangerouslySetInnerHTML={{ __html: `if ('serviceWorker' in navigator) { window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {})); }` }} />
+        <script dangerouslySetInnerHTML={{ __html: `if ('serviceWorker' in navigator) { window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {})); }` }} />
         <Scripts />
       </body>
     </html>

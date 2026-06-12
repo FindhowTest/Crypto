@@ -1,16 +1,13 @@
 {
-  "name": "Hunter AI V32 Truth Plus",
+  "name": "Hunter AI V20",
   "short_name": "Hunter AI",
-  "description": "Crypto Hunter AI — truth-mode predictive trading cockpit with Binance and free public data.",
-  "id": "/?source=pwa",
-  "start_url": "/?source=pwa",
+  "description": "Lazy predictive trading dashboard for Binance USDT-M futures",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
   "orientation": "portrait",
-  "background_color": "#050816",
+  "background_color": "#111827",
   "theme_color": "#f59e0b",
-  "categories": ["finance", "productivity"],
   "icons": [
     { "src": "/icons/icon-192.svg", "sizes": "192x192", "type": "image/svg+xml", "purpose": "any maskable" },
     { "src": "/icons/icon-512.svg", "sizes": "512x512", "type": "image/svg+xml", "purpose": "any maskable" }
